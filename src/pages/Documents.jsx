@@ -740,7 +740,7 @@ export default function Documents() {
       {!isStaff && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'white', borderRadius: 13, padding: '11px 16px', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)' }}>
           <button
-            onClick={() => setSelectedMonth(m => shiftMonth(m, -1))}
+            onClick={() => { setSelectedMonth(m => shiftMonth(m, -1)); setSelectedDay('') }}
             style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8e8e93', padding: 4, display: 'flex', alignItems: 'center' }}
           >
             <ChevronLeft size={18} />
@@ -763,7 +763,7 @@ export default function Documents() {
                   <p style={{ fontSize: 11, color: '#8e8e93', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em', margin: '0 0 6px 4px' }}>Pilih Bulan</p>
                   {monthsWithData.length === 0 && <p style={{ fontSize: 12, color: '#8e8e93', textAlign: 'center', padding: '10px 0', margin: 0 }}>Belum ada data</p>}
                   {[...monthsWithData].reverse().map(ym => (
-                    <button key={ym} onClick={() => { setSelectedMonth(ym); setShowMonthPicker(false) }}
+                    <button key={ym} onClick={() => { setSelectedMonth(ym); setSelectedDay(''); setShowMonthPicker(false) }}
                       style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', padding: '8px 10px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, marginBottom: 2, textAlign: 'left', ...FF,
                         background: ym === selectedMonth ? '#eff6ff' : 'transparent',
                         color: ym === selectedMonth ? '#007aff' : '#1c1c1e',
@@ -777,7 +777,7 @@ export default function Documents() {
           </div>
 
           <button
-            onClick={() => setSelectedMonth(m => shiftMonth(m, 1))}
+            onClick={() => { setSelectedMonth(m => shiftMonth(m, 1)); setSelectedDay('') }}
             disabled={isCurrentMonth}
             style={{ background: 'none', border: 'none', cursor: isCurrentMonth ? 'default' : 'pointer', color: isCurrentMonth ? '#c7c7cc' : '#8e8e93', padding: 4, display: 'flex', alignItems: 'center' }}
           >
