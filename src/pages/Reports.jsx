@@ -203,32 +203,39 @@ function Finding({ sev, text }) {
 
 function monthsDiff(a, b) { const [ay,am]=a.split('-').map(Number); const [by,bm]=b.split('-').map(Number); return (by-ay)*12 + (bm-am) }
 
-function auditClients(docs) {
+function auditClients(docs, nMonths = 12) {
   const today = new Date()
   const curYM = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}`
+  const startYM = shiftYM(curYM, -(nMonths - 1))
+  const win = Math.min(3, nMonths)
+  const recentYMs = Array.from({ length: win }, (_, i) => shiftYM(curYM, -i))
+  const priorYMs = Array.from({ length: win }, (_, i) => shiftYM(curYM, -(i + win)))
   const byClient = {}
-  let grandTotal = 0
   ;(docs || []).forEach(d => {
     if (d.status === 'cancelled') return
-    const name = (d.client_name || '').trim() || 'Tanpa Nama'
     const ym = (d.date || '').slice(0, 7)
+    if (!ym) return
+    const name = (d.client_name || '').trim() || 'Tanpa Nama'
     const val = docTotal(d)
-    if (!byClient[name]) byClient[name] = { name, total: 0, count: 0, months: {}, lastYM: '' }
+    if (!byClient[name]) byClient[name] = { name, months: {}, count: 0, lastYM: '' }
     const c = byClient[name]
-    c.total += val; c.count += 1
-    if (ym) { c.months[ym] = (c.months[ym] || 0) + val; if (ym > c.lastYM) c.lastYM = ym }
-    grandTotal += val
+    c.months[ym] = (c.months[ym] || 0) + val
+    if (ym > c.lastYM) c.lastYM = ym
+    if (ym >= startYM) c.count++
   })
-  const recentYMs = [0,1,2].map(i => shiftYM(curYM, -i))
-  const priorYMs = [3,4,5].map(i => shiftYM(curYM, -i))
-  const list = Object.values(byClient).map(c => {
+  let grandTotal = 0
+  const raw = Object.values(byClient).map(c => {
+    const total = Object.entries(c.months).reduce((a, [ym, v]) => a + (ym >= startYM ? v : 0), 0)
     const recent = recentYMs.reduce((a, ym) => a + (c.months[ym] || 0), 0)
     const prior = priorYMs.reduce((a, ym) => a + (c.months[ym] || 0), 0)
     const trendPct = prior > 0 ? (recent - prior) / prior * 100 : (recent > 0 ? 100 : 0)
     const gap = c.lastYM ? monthsDiff(c.lastYM, curYM) : 99
-    const share = grandTotal ? c.total / grandTotal * 100 : 0
-    return { ...c, recent, prior, trendPct, gap, share }
-  }).sort((a, b) => b.total - a.total)
+    grandTotal += total
+    return { name: c.name, total, count: c.count, lastYM: c.lastYM, recent, prior, trendPct, gap }
+  })
+  const list = raw.filter(c => c.total > 0)
+    .map(c => ({ ...c, share: grandTotal ? c.total / grandTotal * 100 : 0 }))
+    .sort((a, b) => b.total - a.total)
   return { list, grandTotal }
 }
 
@@ -237,10 +244,10 @@ function clientFindings(ca) {
   const list = ca.list
   if (!list.length) return f
   const top = list[0]
-  f.push(['info', `Klien terbesar: ${top.name} — ${formatRpFull(top.total)} (${top.share.toFixed(0)}% dari total 12 bln).`])
+  f.push(['info', `Klien terbesar: ${top.name} — ${formatRpFull(top.total)} (${top.share.toFixed(0)}% dari total periode).`])
   if (top.share > 40) f.push(['perhati', `Omset bertumpu pada ${top.name} (${top.share.toFixed(0)}%). Risiko kalau klien ini berkurang — perlu tambah klien lain.`])
   const growers = list.filter(c => c.prior > 0 && c.trendPct > 25).sort((a, b) => b.trendPct - a.trendPct)
-  if (growers.length) f.push(['baik', `Naik: ${growers.slice(0,3).map(c => `${c.name} (+${c.trendPct.toFixed(0)}%)`).join(', ')} — 3 bln terakhir vs 3 bln sebelumnya.`])
+  if (growers.length) f.push(['baik', `Naik: ${growers.slice(0,3).map(c => `${c.name} (+${c.trendPct.toFixed(0)}%)`).join(', ')} — periode terakhir vs sebelumnya.`])
   const decliners = list.filter(c => c.prior > 0 && c.trendPct < -25).sort((a, b) => a.trendPct - b.trendPct)
   if (decliners.length) f.push(['kritis', `Turun: ${decliners.slice(0,3).map(c => `${c.name} (${c.trendPct.toFixed(0)}%)`).join(', ')} — segera follow up.`])
   const quiet = list.filter(c => c.gap >= 2 && c.gap < 90 && c.total > 0).sort((a, b) => b.total - a.total)
@@ -287,10 +294,11 @@ export default function Reports() {
     supabase.from('documents').select('date,status,total,items,client_name').eq('type', 'SO').gte('date', from.toISOString().slice(0, 10))
       .then(({ data }) => { if (data) setMonthlyDocs(data) })
   }, [])
-  const monthSeries = useMemo(() => buildMonthSeries(monthlyDocs, 12), [monthlyDocs])
+  const [periodMonths, setPeriodMonths] = useState(12)
+  const monthSeries = useMemo(() => buildMonthSeries(monthlyDocs, periodMonths), [monthlyDocs, periodMonths])
   const audit = useMemo(() => auditOmset(monthSeries), [monthSeries])
   const findings = useMemo(() => auditFindings(audit), [audit])
-  const clientAudit = useMemo(() => auditClients(monthlyDocs), [monthlyDocs])
+  const clientAudit = useMemo(() => auditClients(monthlyDocs, periodMonths), [monthlyDocs, periodMonths])
   const clientFinds = useMemo(() => clientFindings(clientAudit), [clientAudit])
 
   async function fetchData() {
@@ -523,8 +531,20 @@ export default function Reports() {
 
         {/* Grafik Omset Bulanan */}
         <div style={{ ...card, marginBottom: 12 }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e' }}>Grafik Omset Bulanan</div>
-          <div style={{ fontSize: 12, color: '#8e8e93', margin: '2px 0 10px' }}>12 bulan terakhir · garis putus = rata-rata · garis warna = tren · oranye = bulan janggal</div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e' }}>Grafik Omset Bulanan</div>
+            <div style={{ display: 'flex', gap: 3, background: '#f2f2f7', borderRadius: 9, padding: 3 }}>
+              {[2, 6, 9, 12].map(n => (
+                <button key={n} onClick={() => setPeriodMonths(n)} style={{
+                  border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600, padding: '5px 9px', borderRadius: 7, fontFamily: 'inherit',
+                  background: periodMonths === n ? '#fff' : 'transparent',
+                  color: periodMonths === n ? '#007AFF' : '#8e8e93',
+                  boxShadow: periodMonths === n ? '0 1px 2px rgba(0,0,0,.12)' : 'none',
+                }}>{n} bln</button>
+              ))}
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: '#8e8e93', margin: '2px 0 10px' }}>{periodMonths} bulan terakhir · garis putus = rata-rata · garis warna = tren · oranye = bulan janggal</div>
           <MonthlyBarChart series={monthSeries} audit={audit} />
         </div>
 
@@ -551,7 +571,7 @@ export default function Reports() {
         {/* Audit per Klien */}
         <div style={{ ...card, marginBottom: 12 }}>
           <div style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e' }}>Audit per Klien</div>
-          <div style={{ fontSize: 12, color: '#8e8e93', margin: '2px 0 12px' }}>12 bulan terakhir · badge = tren 3 bln terakhir vs sebelumnya</div>
+          <div style={{ fontSize: 12, color: '#8e8e93', margin: '2px 0 12px' }}>{periodMonths} bulan terakhir · badge = tren periode terakhir vs sebelumnya</div>
           {clientAudit.list.length === 0 ? (
             <div style={{ color: '#8e8e93', fontSize: 13 }}>Belum ada data klien.</div>
           ) : (
