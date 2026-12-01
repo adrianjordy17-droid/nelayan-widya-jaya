@@ -12,11 +12,24 @@ function fmtRpShort(n) { const a=Math.abs(n||0); if(a>=1e9) return `${n<0?'-':''
 function fmtTgl(d) { if(!d) return ''; return new Date(d+'T00:00:00').toLocaleDateString('id-ID', { day:'numeric', month:'short' }) }
 function itemsTotal(items){ if(!Array.isArray(items)) return 0; return items.reduce((s,it)=>s+((Number(it.qty)||0)*(Number(it.price)||0)),0) }
 function docTotal(d){ return d.total || itemsTotal(d.items) }
-function sumExpenses(arr){ return Array.isArray(arr) ? arr.reduce((a,x)=>a+(Number(x.amount)||0),0) : 0 }
-function pengOf(f){ if (f && Array.isArray(f.expenses) && f.expenses.length) return sumExpenses(f.expenses); return Number(f?.pengeluaran) || 0 }
+function sumAmt(arr){ return Array.isArray(arr) ? arr.reduce((a,x)=>a+(Number(x.amount)||0),0) : 0 }
+function pengOf(f){ if (f && Array.isArray(f.expenses) && f.expenses.length) return sumAmt(f.expenses); return Number(f?.pengeluaran) || 0 }
+function returOf(f){ if (f && Array.isArray(f.returItems) && f.returItems.length) return sumAmt(f.returItems); return Number(f?.retur) || 0 }
 
 const card = { background:'#fff', borderRadius:16, padding:'16px 18px', boxShadow:'0 1px 3px rgba(0,0,0,0.07), 0 1px 2px rgba(0,0,0,0.04)' }
 const numInput = { width:'100%', border:'1px solid #e5e5ea', borderRadius:8, padding:'7px 9px', fontSize:13, textAlign:'right', outline:'none', fontFamily:'inherit', color:'#1c1c1e', background:'#fff' }
+
+function CostCell({ total, count, color, onClick }) {
+  return (
+    <div>
+      <button onClick={onClick} style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'space-between', gap:6, border:'1px solid #e5e5ea', borderRadius:8, padding:'7px 9px', background:'#fff', cursor:'pointer', fontFamily:'inherit' }}>
+        <span style={{ display:'flex', alignItems:'center', justifyContent:'center', width:18, height:18, borderRadius:5, background: color+'18', color, flexShrink:0 }}><Plus size={13} /></span>
+        <span style={{ fontSize:13, fontWeight:600, color: total>0 ? '#1c1c1e' : '#c7c7cc', marginLeft:'auto' }}>{total>0 ? fmtRp(total) : 'Tambah'}</span>
+      </button>
+      {count>0 && <div style={{ fontSize:10, color:'#aeaeb2', textAlign:'right', marginTop:2 }}>{count} item</div>}
+    </div>
+  )
+}
 
 export default function Profit() {
   const { isRole } = useAuth()
@@ -24,10 +37,12 @@ export default function Profit() {
 
   const [month, setMonth] = useState(currentYM)
   const [sos, setSos] = useState([])
-  const [finance, setFinance] = useState({})         // { so_id: { modal(str), pengeluaran(num), expenses:[{label,amount}] } }
+  const [finance, setFinance] = useState({})         // { so_id: { modal, pengeluaran, expenses[], retur, returItems[] } }
   const [loading, setLoading] = useState(true)
-  const [expEdit, setExpEdit] = useState(null)       // { id, name } SO yg sedang diedit pengeluarannya
-  const [draft, setDraft] = useState([])             // array {label, amount} untuk editor
+  const [expEdit, setExpEdit] = useState(null)       // { id, name } editor pengeluaran
+  const [expDraft, setExpDraft] = useState([])
+  const [retEdit, setRetEdit] = useState(null)       // { id, name, items } editor retur
+  const [retDraft, setRetDraft] = useState([])
 
   const monthStart = month + '-01'
   const monthEnd = shiftMonth(month, 1) + '-01'
@@ -44,28 +59,36 @@ export default function Profit() {
       .order('date', { ascending: false })
     const list = (data || [])
       .filter(d => d.status !== 'cancelled')
-      .map(d => ({ id: d.id, date: (d.date || '').slice(0, 10), clientName: (d.client_name || '').trim() || 'Tanpa Nama', number: d.number || '', omset: docTotal(d) }))
+      .map(d => ({ id: d.id, date: (d.date || '').slice(0, 10), clientName: (d.client_name || '').trim() || 'Tanpa Nama', number: d.number || '', omset: docTotal(d), items: Array.isArray(d.items) ? d.items : [] }))
     setSos(list)
 
     const ids = list.map(s => s.id)
     const fmap = {}
     if (ids.length) {
-      const { data: fin } = await supabase.from('so_finance').select('so_id,modal,pengeluaran,expenses').in('so_id', ids)
-      ;(fin || []).forEach(r => { fmap[r.so_id] = { modal: r.modal != null ? String(r.modal) : '', pengeluaran: Number(r.pengeluaran) || 0, expenses: Array.isArray(r.expenses) ? r.expenses : [] } })
+      const { data: fin } = await supabase.from('so_finance').select('so_id,modal,pengeluaran,expenses,retur,retur_items').in('so_id', ids)
+      ;(fin || []).forEach(r => { fmap[r.so_id] = {
+        modal: r.modal != null ? String(r.modal) : '',
+        pengeluaran: Number(r.pengeluaran) || 0,
+        expenses: Array.isArray(r.expenses) ? r.expenses : [],
+        retur: Number(r.retur) || 0,
+        returItems: Array.isArray(r.retur_items) ? r.retur_items : [],
+      } })
     }
     setFinance(fmap)
     setLoading(false)
   }
 
   function onEditModal(id, val) {
-    setFinance(f => ({ ...f, [id]: { pengeluaran: 0, expenses: [], ...f[id], modal: val } }))
+    setFinance(f => ({ ...f, [id]: { pengeluaran: 0, expenses: [], retur: 0, returItems: [], ...f[id], modal: val } }))
   }
   async function upsertRow(id, override) {
-    const r = { modal: '', pengeluaran: 0, expenses: [], ...(finance[id] || {}), ...(override || {}) }
+    const r = { modal: '', pengeluaran: 0, expenses: [], retur: 0, returItems: [], ...(finance[id] || {}), ...(override || {}) }
     const modal = r.modal !== '' && r.modal != null ? Number(r.modal) : 0
     const expenses = Array.isArray(r.expenses) ? r.expenses : []
-    const pengeluaran = expenses.length ? sumExpenses(expenses) : (Number(r.pengeluaran) || 0)
-    await supabase.from('so_finance').upsert({ so_id: id, modal, pengeluaran, expenses }, { onConflict: 'so_id' })
+    const returItems = Array.isArray(r.returItems) ? r.returItems : []
+    const pengeluaran = expenses.length ? sumAmt(expenses) : (Number(r.pengeluaran) || 0)
+    const retur = returItems.length ? sumAmt(returItems) : (Number(r.retur) || 0)
+    await supabase.from('so_finance').upsert({ so_id: id, modal, pengeluaran, expenses, retur, retur_items: returItems }, { onConflict: 'so_id' })
   }
 
   // ── Editor Pengeluaran ──
@@ -73,39 +96,53 @@ export default function Profit() {
     const cur = finance[row.id]?.expenses
     const seed = (cur && cur.length) ? cur.map(x => ({ label: x.label || '', amount: x.amount != null ? String(x.amount) : '' }))
       : (Number(finance[row.id]?.pengeluaran) > 0 ? [{ label: 'Pengeluaran', amount: String(finance[row.id].pengeluaran) }] : [{ label: '', amount: '' }])
-    setDraft(seed)
+    setExpDraft(seed)
     setExpEdit({ id: row.id, name: row.clientName })
   }
-  function draftSet(i, field, val) { setDraft(d => d.map((x, k) => k === i ? { ...x, [field]: val } : x)) }
-  function draftAdd() { setDraft(d => [...d, { label: '', amount: '' }]) }
-  function draftDel(i) { setDraft(d => d.filter((_, k) => k !== i)) }
-  const draftTotal = sumExpenses(draft.map(x => ({ amount: x.amount })))
   async function saveExp() {
     if (!expEdit) return
-    const cleaned = draft
-      .map(x => ({ label: (x.label || '').trim(), amount: Number(x.amount) || 0 }))
-      .filter(x => x.label || x.amount)
-    setFinance(f => ({ ...f, [expEdit.id]: { modal: '', ...f[expEdit.id], expenses: cleaned, pengeluaran: sumExpenses(cleaned) } }))
+    const cleaned = expDraft.map(x => ({ label: (x.label || '').trim(), amount: Number(x.amount) || 0 })).filter(x => x.label || x.amount)
+    setFinance(f => ({ ...f, [expEdit.id]: { modal: '', retur: 0, returItems: [], ...f[expEdit.id], expenses: cleaned, pengeluaran: sumAmt(cleaned) } }))
     await upsertRow(expEdit.id, { expenses: cleaned })
     setExpEdit(null)
+  }
+
+  // ── Editor Retur ──
+  function openRetur(row) {
+    const cur = finance[row.id]?.returItems
+    const seed = (cur && cur.length)
+      ? cur.map(x => ({ name: x.name || '', qty: x.qty != null ? String(x.qty) : '', amount: x.amount != null ? String(x.amount) : '', reason: x.reason || '' }))
+      : [{ name: '', qty: '', amount: '', reason: '' }]
+    setRetDraft(seed)
+    setRetEdit({ id: row.id, name: row.clientName, items: row.items || [] })
+  }
+  async function saveRetur() {
+    if (!retEdit) return
+    const cleaned = retDraft
+      .map(x => ({ name: (x.name || '').trim(), qty: Number(x.qty) || 0, amount: Number(x.amount) || 0, reason: (x.reason || '').trim() }))
+      .filter(x => x.name || x.amount || x.reason)
+    setFinance(f => ({ ...f, [retEdit.id]: { modal: '', pengeluaran: 0, expenses: [], ...f[retEdit.id], returItems: cleaned, retur: sumAmt(cleaned) } }))
+    await upsertRow(retEdit.id, { returItems: cleaned })
+    setRetEdit(null)
   }
 
   const rows = useMemo(() => sos.map(s => {
     const f = finance[s.id]
     const modal = Number(f?.modal) || 0
     const peng = pengOf(f)
-    const laba = s.omset - modal - peng
+    const retur = returOf(f)
+    const laba = s.omset - retur - modal - peng
     const margin = s.omset ? laba / s.omset * 100 : 0
-    const expCount = Array.isArray(f?.expenses) ? f.expenses.length : 0
-    return { ...s, modal, peng, laba, margin, expCount }
+    return { ...s, modal, peng, retur, laba, margin, expCount: (f?.expenses || []).length, retCount: (f?.returItems || []).length }
   }), [sos, finance])
 
-  const tot = rows.reduce((a, r) => ({ omset: a.omset + r.omset, modal: a.modal + r.modal, peng: a.peng + r.peng, laba: a.laba + r.laba }), { omset: 0, modal: 0, peng: 0, laba: 0 })
+  const tot = rows.reduce((a, r) => ({ omset: a.omset + r.omset, retur: a.retur + r.retur, modal: a.modal + r.modal, peng: a.peng + r.peng, laba: a.laba + r.laba }), { omset: 0, retur: 0, modal: 0, peng: 0, laba: 0 })
+  const netOmset = tot.omset - tot.retur
   const totMargin = tot.omset ? tot.laba / tot.omset * 100 : 0
 
   const perVendor = useMemo(() => {
     const m = {}
-    rows.forEach(r => { if (!m[r.clientName]) m[r.clientName] = { name: r.clientName, omset: 0, laba: 0, count: 0 }; m[r.clientName].omset += r.omset; m[r.clientName].laba += r.laba; m[r.clientName].count += 1 })
+    rows.forEach(r => { if (!m[r.clientName]) m[r.clientName] = { name: r.clientName, omset: 0, retur: 0, laba: 0, count: 0 }; m[r.clientName].omset += r.omset; m[r.clientName].retur += r.retur; m[r.clientName].laba += r.laba; m[r.clientName].count += 1 })
     return Object.values(m).sort((a, b) => b.omset - a.omset)
   }, [rows])
 
@@ -121,17 +158,18 @@ export default function Profit() {
 
   const summary = [
     { label: 'Omset', value: fmtRpShort(tot.omset), color: '#007AFF' },
+    { label: 'Retur', value: fmtRpShort(tot.retur), color: '#AF52DE' },
     { label: 'Modal', value: fmtRpShort(tot.modal), color: '#FF9500' },
     { label: 'Pengeluaran', value: fmtRpShort(tot.peng), color: '#FF3B30' },
     { label: 'Laba Bersih', value: fmtRpShort(tot.laba), color: tot.laba >= 0 ? '#34C759' : '#FF3B30' },
   ]
 
   return (
-    <div style={{ maxWidth: 820, margin: '0 auto', fontFamily: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' }}>
+    <div style={{ maxWidth: 860, margin: '0 auto', fontFamily: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' }}>
 
       <div style={{ marginBottom: 16 }}>
         <h1 style={{ fontSize: 22, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>Laporan Laba &amp; Margin</h1>
-        <p style={{ fontSize: 13, color: '#8e8e93', margin: '4px 0 0' }}>Omset per vendor (SO) + input modal &amp; rincian pengeluaran → laba &amp; margin per vendor. Khusus owner.</p>
+        <p style={{ fontSize: 13, color: '#8e8e93', margin: '4px 0 0' }}>Omset per vendor (SO) + retur, modal &amp; pengeluaran → laba &amp; margin per vendor. Khusus owner.</p>
       </div>
 
       <div style={{ ...card, marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '11px 16px' }}>
@@ -144,7 +182,7 @@ export default function Profit() {
         <button onClick={() => setMonth(m => shiftMonth(m, 1))} disabled={month === currentYM()} style={{ background: 'none', border: 'none', cursor: month === currentYM() ? 'default' : 'pointer', color: month === currentYM() ? '#c7c7cc' : '#8e8e93', padding: 4, display: 'flex' }}><ChevronRight size={18} /></button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: 6 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10, marginBottom: 6 }}>
         {summary.map(s => (
           <div key={s.label} style={{ ...card, padding: '12px 14px' }}>
             <div style={{ fontSize: 11, color: '#8e8e93', fontWeight: 500 }}>{s.label}</div>
@@ -153,25 +191,28 @@ export default function Profit() {
         ))}
       </div>
       <div style={{ ...card, marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span style={{ fontSize: 13, color: '#8e8e93', fontWeight: 500 }}>Margin Profit (bulan ini)</span>
-        <span style={{ fontSize: 20, fontWeight: 800, color: totMargin >= 0 ? '#34C759' : '#FF3B30' }}>{loading ? '–' : `${totMargin.toFixed(1)}%`}</span>
+        <div>
+          <div style={{ fontSize: 13, color: '#8e8e93', fontWeight: 500 }}>Margin Profit (bulan ini)</div>
+          <div style={{ fontSize: 11, color: '#aeaeb2', marginTop: 1 }}>Omset bersih {loading ? '–' : fmtRpShort(netOmset)} (setelah retur)</div>
+        </div>
+        <span style={{ fontSize: 22, fontWeight: 800, color: totMargin >= 0 ? '#34C759' : '#FF3B30' }}>{loading ? '–' : `${totMargin.toFixed(1)}%`}</span>
       </div>
 
       <div style={{ ...card, padding: 0, overflow: 'hidden', marginBottom: 16 }}>
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 700 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 840 }}>
             <thead>
               <tr style={{ background: '#f8fafc', borderBottom: '1px solid #f0f0f0' }}>
-                {['Vendor', 'Omset', 'Modal', 'Pengeluaran', 'Laba', 'Margin'].map((h, i) => (
+                {['Vendor', 'Omset', 'Retur', 'Modal', 'Pengeluaran', 'Laba', 'Margin'].map((h, i) => (
                   <th key={h} style={{ padding: '11px 14px', fontSize: 10.5, fontWeight: 600, color: '#8e8e93', textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: i === 0 ? 'left' : 'right', whiteSpace: 'nowrap' }}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={6} style={{ padding: '30px', textAlign: 'center', color: '#c7c7cc', fontSize: 13 }}>Memuat…</td></tr>
+                <tr><td colSpan={7} style={{ padding: '30px', textAlign: 'center', color: '#c7c7cc', fontSize: 13 }}>Memuat…</td></tr>
               ) : rows.length === 0 ? (
-                <tr><td colSpan={6} style={{ padding: '40px 20px', textAlign: 'center', color: '#c7c7cc', fontSize: 13 }}>Belum ada SO di {fmtMonth(month)}.</td></tr>
+                <tr><td colSpan={7} style={{ padding: '40px 20px', textAlign: 'center', color: '#c7c7cc', fontSize: 13 }}>Belum ada SO di {fmtMonth(month)}.</td></tr>
               ) : rows.map((r, idx) => (
                 <tr key={r.id} style={{ borderBottom: idx < rows.length - 1 ? '1px solid #f6f6f6' : 'none' }}>
                   <td style={{ padding: '10px 14px', minWidth: 150 }}>
@@ -179,19 +220,15 @@ export default function Profit() {
                     <div style={{ fontSize: 11, color: '#aeaeb2' }}>{r.number ? r.number + ' · ' : ''}{fmtTgl(r.date)}</div>
                   </td>
                   <td style={{ padding: '10px 14px', textAlign: 'right', fontSize: 13, fontWeight: 600, color: '#1c1c1e', whiteSpace: 'nowrap' }}>{fmtRp(r.omset)}</td>
-                  <td style={{ padding: '8px 10px', width: 116 }}>
+                  <td style={{ padding: '8px 10px', width: 132 }}>
+                    <CostCell total={r.retur} count={r.retCount} color="#AF52DE" onClick={() => openRetur(r)} />
+                  </td>
+                  <td style={{ padding: '8px 10px', width: 112 }}>
                     <input type="number" min="0" placeholder="0" value={finance[r.id]?.modal ?? ''}
                       onChange={e => onEditModal(r.id, e.target.value)} onBlur={() => upsertRow(r.id)} style={numInput} />
                   </td>
-                  <td style={{ padding: '8px 10px', width: 150 }}>
-                    <button onClick={() => openExp(r)} style={{
-                      width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
-                      border: '1px solid #e5e5ea', borderRadius: 8, padding: '7px 9px', background: '#fff', cursor: 'pointer', fontFamily: 'inherit',
-                    }}>
-                      <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 18, height: 18, borderRadius: 5, background: '#eff6ff', color: '#007AFF', flexShrink: 0 }}><Plus size={13} /></span>
-                      <span style={{ fontSize: 13, fontWeight: 600, color: r.peng > 0 ? '#1c1c1e' : '#c7c7cc', marginLeft: 'auto' }}>{r.peng > 0 ? fmtRp(r.peng) : 'Tambah'}</span>
-                    </button>
-                    {r.expCount > 0 && <div style={{ fontSize: 10, color: '#aeaeb2', textAlign: 'right', marginTop: 2 }}>{r.expCount} item</div>}
+                  <td style={{ padding: '8px 10px', width: 140 }}>
+                    <CostCell total={r.peng} count={r.expCount} color="#FF3B30" onClick={() => openExp(r)} />
                   </td>
                   <td style={{ padding: '10px 14px', textAlign: 'right', fontSize: 13, fontWeight: 700, color: r.laba >= 0 ? '#34C759' : '#FF3B30', whiteSpace: 'nowrap' }}>{fmtRp(r.laba)}</td>
                   <td style={{ padding: '10px 14px', textAlign: 'right', fontSize: 12.5, fontWeight: 600, color: r.margin >= 0 ? '#34C759' : '#FF3B30', whiteSpace: 'nowrap' }}>{r.omset ? `${r.margin.toFixed(0)}%` : '–'}</td>
@@ -203,6 +240,7 @@ export default function Profit() {
                 <tr style={{ borderTop: '2px solid #1c1c1e', background: '#fafafa' }}>
                   <td style={{ padding: '12px 14px', fontSize: 13, fontWeight: 700, color: '#1c1c1e' }}>Total ({rows.length} SO)</td>
                   <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: 13, fontWeight: 700, color: '#1c1c1e', whiteSpace: 'nowrap' }}>{fmtRp(tot.omset)}</td>
+                  <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: 13, fontWeight: 700, color: '#AF52DE', whiteSpace: 'nowrap' }}>{fmtRp(tot.retur)}</td>
                   <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: 13, fontWeight: 700, color: '#FF9500', whiteSpace: 'nowrap' }}>{fmtRp(tot.modal)}</td>
                   <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: 13, fontWeight: 700, color: '#FF3B30', whiteSpace: 'nowrap' }}>{fmtRp(tot.peng)}</td>
                   <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: 13, fontWeight: 800, color: tot.laba >= 0 ? '#34C759' : '#FF3B30', whiteSpace: 'nowrap' }}>{fmtRp(tot.laba)}</td>
@@ -223,7 +261,7 @@ export default function Profit() {
               <div key={v.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 0', borderBottom: i < perVendor.length - 1 ? '1px solid #f6f6f6' : 'none' }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 13, fontWeight: 600, color: '#1c1c1e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.name}</div>
-                  <div style={{ fontSize: 11, color: '#aeaeb2' }}>{v.count} SO · omset {fmtRpShort(v.omset)}</div>
+                  <div style={{ fontSize: 11, color: '#aeaeb2' }}>{v.count} SO · omset {fmtRpShort(v.omset)}{v.retur > 0 ? ` · retur ${fmtRpShort(v.retur)}` : ''}</div>
                 </div>
                 <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: 12 }}>
                   <div style={{ fontSize: 13, fontWeight: 700, color: v.laba >= 0 ? '#34C759' : '#FF3B30' }}>{fmtRp(v.laba)}</div>
@@ -236,7 +274,7 @@ export default function Profit() {
       )}
 
       <p style={{ fontSize: 11.5, color: '#aeaeb2', textAlign: 'center', marginBottom: 30 }}>
-        Laba = Omset − Modal − Pengeluaran per vendor. Klik kolom Pengeluaran (ikon +) untuk rincian (adm, karyawan, bensin, dll).
+        Laba = Omset − Retur − Modal − Pengeluaran per vendor. Klik kolom Retur / Pengeluaran (ikon +) untuk rincian.
       </p>
 
       {/* ── MODAL: Rincian Pengeluaran ── */}
@@ -251,30 +289,70 @@ export default function Profit() {
               </div>
               <button onClick={saveExp} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#007AFF', fontSize: 15, fontWeight: 700, fontFamily: 'inherit' }}>Simpan</button>
             </div>
-
             <div style={{ padding: 16 }}>
-              {draft.map((x, i) => (
+              {expDraft.map((x, i) => (
                 <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-                  <input value={x.label} onChange={e => draftSet(i, 'label', e.target.value)} placeholder="Keterangan (mis. Bensin)"
+                  <input value={x.label} onChange={e => setExpDraft(d => d.map((y, k) => k === i ? { ...y, label: e.target.value } : y))} placeholder="Keterangan (mis. Bensin)"
                     style={{ flex: 2, border: '1px solid #e5e5ea', borderRadius: 9, padding: '9px 11px', fontSize: 13.5, outline: 'none', fontFamily: 'inherit', color: '#1c1c1e' }} />
-                  <input value={x.amount} onChange={e => draftSet(i, 'amount', e.target.value)} type="number" min="0" placeholder="0"
+                  <input value={x.amount} onChange={e => setExpDraft(d => d.map((y, k) => k === i ? { ...y, amount: e.target.value } : y))} type="number" min="0" placeholder="0"
                     style={{ width: 110, border: '1px solid #e5e5ea', borderRadius: 9, padding: '9px 11px', fontSize: 13.5, textAlign: 'right', outline: 'none', fontFamily: 'inherit', color: '#1c1c1e' }} />
-                  <button onClick={() => draftDel(i)} style={{ background: 'none', border: 'none', color: '#FF3B30', cursor: 'pointer', padding: 4, display: 'flex', flexShrink: 0 }}><Trash2 size={16} /></button>
+                  <button onClick={() => setExpDraft(d => d.filter((_, k) => k !== i))} style={{ background: 'none', border: 'none', color: '#FF3B30', cursor: 'pointer', padding: 4, display: 'flex', flexShrink: 0 }}><Trash2 size={16} /></button>
                 </div>
               ))}
-
-              <button onClick={draftAdd} style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#eff6ff', color: '#007AFF', border: 'none', borderRadius: 10, padding: '10px 14px', fontSize: 13.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', width: '100%', justifyContent: 'center', marginTop: 4 }}>
+              <button onClick={() => setExpDraft(d => [...d, { label: '', amount: '' }])} style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#eff6ff', color: '#007AFF', border: 'none', borderRadius: 10, padding: '10px 14px', fontSize: 13.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', width: '100%', justifyContent: 'center', marginTop: 4 }}>
                 <Plus size={16} /> Tambah Pengeluaran
               </button>
-
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 16, paddingTop: 14, borderTop: '1px solid #f0f0f0' }}>
                 <span style={{ fontSize: 14, fontWeight: 600, color: '#1c1c1e' }}>Total Pengeluaran</span>
-                <span style={{ fontSize: 18, fontWeight: 800, color: '#FF3B30' }}>{fmtRp(draftTotal)}</span>
+                <span style={{ fontSize: 18, fontWeight: 800, color: '#FF3B30' }}>{fmtRp(sumAmt(expDraft.map(x => ({ amount: x.amount }))))}</span>
               </div>
+              <button onClick={saveExp} style={{ width: '100%', marginTop: 16, padding: 14, background: '#34C759', color: '#fff', border: 'none', borderRadius: 13, fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>Simpan Pengeluaran</button>
+            </div>
+          </div>
+        </div>
+      )}
 
-              <button onClick={saveExp} style={{ width: '100%', marginTop: 16, padding: 14, background: '#34C759', color: '#fff', border: 'none', borderRadius: 13, fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
-                Simpan Pengeluaran
+      {/* ── MODAL: Rincian Retur ── */}
+      {retEdit && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div style={{ background: '#fff', borderRadius: 18, width: '100%', maxWidth: 480, maxHeight: '88vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.2)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid #f0f0f0', position: 'sticky', top: 0, background: '#fff' }}>
+              <button onClick={() => setRetEdit(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8e8e93', padding: 0, display: 'flex' }}><X size={22} /></button>
+              <div style={{ textAlign: 'center' }}>
+                <p style={{ fontSize: 15, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>Rincian Retur</p>
+                <p style={{ fontSize: 11.5, color: '#8e8e93', margin: '1px 0 0' }}>{retEdit.name}</p>
+              </div>
+              <button onClick={saveRetur} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#007AFF', fontSize: 15, fontWeight: 700, fontFamily: 'inherit' }}>Simpan</button>
+            </div>
+            <div style={{ padding: 16 }}>
+              {retDraft.map((x, i) => (
+                <div key={i} style={{ border: '1px solid #f0f0f0', borderRadius: 12, padding: 12, marginBottom: 10, position: 'relative' }}>
+                  <button onClick={() => setRetDraft(d => d.filter((_, k) => k !== i))} style={{ position: 'absolute', top: 8, right: 8, background: 'none', border: 'none', color: '#FF3B30', cursor: 'pointer', padding: 2, display: 'flex' }}><Trash2 size={15} /></button>
+                  <div style={{ display: 'flex', gap: 8, marginBottom: 8, paddingRight: 24 }}>
+                    <input list={`items-${retEdit.id}`} value={x.name} onChange={e => setRetDraft(d => d.map((y, k) => k === i ? { ...y, name: e.target.value } : y))} placeholder="Nama barang"
+                      style={{ flex: 2, border: '1px solid #e5e5ea', borderRadius: 9, padding: '8px 10px', fontSize: 13.5, outline: 'none', fontFamily: 'inherit', color: '#1c1c1e' }} />
+                    <input value={x.qty} onChange={e => setRetDraft(d => d.map((y, k) => k === i ? { ...y, qty: e.target.value } : y))} type="number" min="0" placeholder="Qty"
+                      style={{ width: 70, border: '1px solid #e5e5ea', borderRadius: 9, padding: '8px 10px', fontSize: 13.5, textAlign: 'right', outline: 'none', fontFamily: 'inherit', color: '#1c1c1e' }} />
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input value={x.amount} onChange={e => setRetDraft(d => d.map((y, k) => k === i ? { ...y, amount: e.target.value } : y))} type="number" min="0" placeholder="Nilai retur (Rp)"
+                      style={{ width: 150, border: '1px solid #e5e5ea', borderRadius: 9, padding: '8px 10px', fontSize: 13.5, textAlign: 'right', outline: 'none', fontFamily: 'inherit', color: '#1c1c1e' }} />
+                    <input value={x.reason} onChange={e => setRetDraft(d => d.map((y, k) => k === i ? { ...y, reason: e.target.value } : y))} placeholder="Alasan (mis. rusak)"
+                      style={{ flex: 1, border: '1px solid #e5e5ea', borderRadius: 9, padding: '8px 10px', fontSize: 13.5, outline: 'none', fontFamily: 'inherit', color: '#1c1c1e' }} />
+                  </div>
+                </div>
+              ))}
+              <datalist id={`items-${retEdit.id}`}>
+                {(retEdit.items || []).map((it, i) => <option key={i} value={it.name} />)}
+              </datalist>
+              <button onClick={() => setRetDraft(d => [...d, { name: '', qty: '', amount: '', reason: '' }])} style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#f6edfd', color: '#AF52DE', border: 'none', borderRadius: 10, padding: '10px 14px', fontSize: 13.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', width: '100%', justifyContent: 'center', marginTop: 2 }}>
+                <Plus size={16} /> Tambah Barang Retur
               </button>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 16, paddingTop: 14, borderTop: '1px solid #f0f0f0' }}>
+                <span style={{ fontSize: 14, fontWeight: 600, color: '#1c1c1e' }}>Total Retur</span>
+                <span style={{ fontSize: 18, fontWeight: 800, color: '#AF52DE' }}>{fmtRp(sumAmt(retDraft.map(x => ({ amount: x.amount }))))}</span>
+              </div>
+              <button onClick={saveRetur} style={{ width: '100%', marginTop: 16, padding: 14, background: '#34C759', color: '#fff', border: 'none', borderRadius: 13, fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>Simpan Retur</button>
             </div>
           </div>
         </div>
