@@ -29,7 +29,7 @@ function fmtRp(val) {
 
 const EMPTY_FORM = {
   nama: '', ukuran: '', kategori: 'UDANG PANCET',
-  harga_jual: '', harga_modal: '', satuan: 'PER KG',
+  harga_jual: '', harga_modal: '', satuan: 'PER KG', qty: '',
 }
 
 const inputStyle = {
@@ -93,6 +93,7 @@ export default function Products() {
       harga_jual:  p.harga_jual  ?? '',
       harga_modal: p.harga_modal ?? '',
       satuan:      p.satuan      || 'PER KG',
+      qty:         p.qty ?? '',
     })
     setEditId(p.id)
     setShowModal(true)
@@ -107,6 +108,7 @@ export default function Products() {
       kategori:   form.kategori,
       harga_jual: form.harga_jual !== '' ? Number(form.harga_jual) : null,
       satuan:     form.satuan,
+      qty:        form.qty !== '' ? Number(form.qty) : 0,
     }
     if (isOwner) {
       payload.harga_modal = form.harga_modal !== '' ? Number(form.harga_modal) : null
@@ -219,6 +221,7 @@ export default function Products() {
                 <thead>
                   <tr style={{ borderBottom: '0.5px solid #f0f0f0' }}>
                     <th style={thStyle('left')}>Nama / Ukuran</th>
+                    <th style={thStyle('center')}>Stok</th>
                     <th style={thStyle('right')}>Harga Jual</th>
                     {isOwner && <th style={thStyle('right')}>Modal</th>}
                     {isOwner && (
@@ -247,6 +250,11 @@ export default function Products() {
                               {p.ukuran}
                             </p>
                           )}
+                        </td>
+                        <td style={{ padding: '11px 16px', textAlign: 'center' }}>
+                          <span style={{ fontSize: 13.5, fontWeight: 600, color: (p.qty || 0) <= 0 ? '#ff3b30' : '#1c1c1e' }}>
+                            {p.qty ?? 0}
+                          </span>
                         </td>
                         <td style={{ padding: '11px 16px', textAlign: 'right', fontSize: 14, fontWeight: 600, color: '#1c1c1e' }}>
                           {fmtRp(p.harga_jual)}
@@ -363,6 +371,17 @@ export default function Products() {
                     {SATUAN_LIST.map(s => <option key={s} value={s}>{s}</option>)}
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label style={labelStyle}>Stok</label>
+                <input
+                  type="number"
+                  value={form.qty}
+                  onChange={e => setForm(f => ({ ...f, qty: e.target.value }))}
+                  placeholder="0"
+                  style={inputStyle}
+                />
               </div>
 
               {isOwner && (
