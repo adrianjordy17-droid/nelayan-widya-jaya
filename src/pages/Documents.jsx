@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
+import PdfPoImport from './../components/PdfPoImport'
 
 const FF = { fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" }
 
@@ -576,6 +577,26 @@ export default function Documents() {
     setSaved(false)
   }
 
+  // Isi form SO otomatis dari hasil baca PDF PO
+  function importPo(po) {
+    setForm(prev => {
+      const items = (po.items && po.items.length)
+        ? po.items.map(it => recalcItem({
+            id: newId(), name: it.name || '', qty: Number(it.qty) || 0, unit: 'kg',
+            price: Number(it.price) || 0, receivedQty: '', condition: 'Baik', total: 0,
+          }))
+        : prev.items
+      return recalcForm({
+        ...prev,
+        clientName: po.clientName || prev.clientName,
+        clientPoNumber: po.poNumber || prev.clientPoNumber,
+        date: po.date || prev.date,
+        notes: po.notes || prev.notes,
+        items,
+      })
+    })
+  }
+
   function openCreateFrom(type, sourceDoc) {
     const withPrice = type === 'SO' || type === 'Invoice'
     const f = {
@@ -1018,6 +1039,16 @@ export default function Documents() {
             </div>
 
             <div style={{ padding: '20px 16px' }}>
+              {/* Import dari PDF PO — hanya untuk SO baru */}
+              {createType === 'SO' && !form.editId && (
+                <>
+                  <SLabel text="Import dari PDF PO (opsional)" />
+                  <div style={{ marginBottom: 22 }}>
+                    <PdfPoImport onImport={importPo} />
+                  </div>
+                </>
+              )}
+
               {/* Info Dasar */}
               <SLabel text="Informasi Dasar" />
               <Card>
