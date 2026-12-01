@@ -600,6 +600,19 @@ export default function Documents() {
     if (error) console.error('Auto-DO creation failed:', error)
   }
 
+  // Auto-maju status dokumen sumber saat dokumen lanjutannya dibuat
+  // DO dibuat -> SO 'confirmed'; GR dibuat -> DO 'delivered'; Invoice dibuat -> GR 'received'
+  async function advanceSourceStatus(doc) {
+    if (!doc.refNumber) return
+    const nextStatus = { DO: 'confirmed', GR: 'delivered', Invoice: 'received' }[doc.type]
+    if (!nextStatus) return
+    const src = docs.find(d => d.number === doc.refNumber)
+    if (!src || src.status === nextStatus || src.status === 'cancelled') return
+    setDocs(prev => prev.map(d => d.id === src.id ? { ...d, status: nextStatus } : d))
+    const { error } = await supabase.from('documents').update({ status: nextStatus }).eq('id', src.id)
+    if (error) console.error('Auto-advance source status failed:', error)
+  }
+
   async function save() {
     if (!form.clientName.trim()) return
     setSaving(true)
@@ -612,6 +625,7 @@ export default function Documents() {
         if (doc.type === 'SO' && doc.status === 'confirmed' && orig.status !== 'confirmed') {
           await autoCreateDO(doc)
         }
+        await advanceSourceStatus(doc)
       } else {
         const id = newId()
         const number = await getNextNumber(form.type)
@@ -621,6 +635,7 @@ export default function Documents() {
         if (doc.type === 'SO' && doc.status === 'confirmed') {
           await autoCreateDO(doc)
         }
+        await advanceSourceStatus(doc)
       }
       setSaved(true)
       setTimeout(() => { setSaved(false); setForm(null) }, 900)
@@ -1127,7 +1142,7 @@ export default function Documents() {
                   <Truck size={16} /> Kirim Laporan
                 </button>
               )}
-              {canEdit && detail.type === 'SO' && detail.status === 'confirmed' && (
+              {canEdit && detail.type === 'SO' && detail.status !== 'cancelled' && (
                 <button
                   onClick={() => openCreateFrom('DO', detail)}
                   style={{ width: '100%', padding: '15px', background: '#ff9500', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
@@ -1135,7 +1150,7 @@ export default function Documents() {
                   <Truck size={16} /> Buat Delivery Order
                 </button>
               )}
-              {canEdit && detail.type === 'DO' && detail.status === 'delivered' && (
+              {canEdit && detail.type === 'DO' && detail.status !== 'cancelled' && (
                 <button
                   onClick={() => openCreateFrom('GR', detail)}
                   style={{ width: '100%', padding: '15px', background: '#34c759', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
@@ -1143,7 +1158,7 @@ export default function Documents() {
                   <PackageCheck size={16} /> Buat Goods Receipt
                 </button>
               )}
-              {canEdit && detail.type === 'GR' && detail.status === 'received' && (
+              {canEdit && detail.type === 'GR' && detail.status !== 'cancelled' && (
                 <button
                   onClick={() => openCreateFrom('Invoice', detail)}
                   style={{ width: '100%', padding: '15px', background: '#af52de', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
