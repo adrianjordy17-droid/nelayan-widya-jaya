@@ -510,6 +510,7 @@ export default function Documents() {
   const [liveMonth, setLiveMonth]         = useState(currentYM)
   const [showMonthPicker, setShowMonthPicker] = useState(false)
   const [selectedDay, setSelectedDay] = useState('')   // '' = seluruh bulan; 'YYYY-MM-DD' = satu tanggal
+  const [receivedRefs, setReceivedRefs] = useState(() => new Set()) // No. SO yang Laporan Terima Barang-nya sudah disubmit
 
   const navigate = useNavigate()
   const createType = form?.type || null
@@ -519,6 +520,15 @@ export default function Documents() {
       .then(({ data }) => {
         if (!data) return
         setDocs(data.map(dbToDoc).filter(d => !(d.type === 'SO' && d.status === 'confirmed')))
+      })
+  }, [])
+
+  // Laporan Terima Barang yang sudah disubmit (dipakai untuk gate GR)
+  useEffect(() => {
+    supabase.from('delivery_reports').select('do_ref, weight_received')
+      .then(({ data }) => {
+        if (!data) return
+        setReceivedRefs(new Set(data.filter(r => r.weight_received != null).map(r => r.do_ref).filter(Boolean)))
       })
   }, [])
 
@@ -730,6 +740,15 @@ export default function Documents() {
 
   async function save() {
     if (!form.clientName.trim()) return
+    // GR hanya boleh dibuat kalau Laporan Terima Barang order-nya sudah disubmit
+    if (form.type === 'GR' && !form.editId) {
+      const srcDo = docs.find(d => d.type === 'DO' && d.number === form.refNumber)
+      const soNo = srcDo?.refNumber || form.refNumber
+      if (!receivedRefs.has(soNo)) {
+        alert('Laporan Terima Barang untuk order ini belum disubmit. Isi dulu di menu Terima Barang sebelum membuat GR.')
+        return
+      }
+    }
     setSaving(true)
     try {
       if (form.editId) {
@@ -1319,12 +1338,21 @@ export default function Documents() {
                 </button>
               )}
               {canEdit && detail.type === 'DO' && detail.status !== 'cancelled' && (
-                <button
-                  onClick={() => openCreateFrom('GR', detail)}
-                  style={{ width: '100%', padding: '15px', background: '#34c759', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-                >
-                  <PackageCheck size={16} /> Buat Goods Receipt
-                </button>
+                receivedRefs.has(detail.refNumber) ? (
+                  <button
+                    onClick={() => openCreateFrom('GR', detail)}
+                    style={{ width: '100%', padding: '15px', background: '#34c759', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                  >
+                    <PackageCheck size={16} /> Buat Goods Receipt
+                  </button>
+                ) : (
+                  <div style={{ width: '100%', padding: '13px 16px', background: '#fff8e1', border: '1px solid #ffe3a3', borderRadius: 13, display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <PackageCheck size={16} color="#b45309" style={{ flexShrink: 0 }} />
+                    <p style={{ fontSize: 12.5, color: '#92400e', margin: 0, lineHeight: 1.4 }}>
+                      Buat GR terkunci — <strong>Laporan Terima Barang</strong> untuk order ini belum disubmit. Isi dulu di menu Terima Barang.
+                    </p>
+                  </div>
+                )
               )}
               {canEdit && detail.type === 'GR' && detail.status !== 'cancelled' && (
                 <button
