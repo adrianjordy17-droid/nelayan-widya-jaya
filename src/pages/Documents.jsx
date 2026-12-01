@@ -48,6 +48,25 @@ function fmtMonth(ym) {
 
 // ── Helpers ──
 function fmtRp(n) { return n != null ? 'Rp ' + Math.round(n).toLocaleString('id-ID') : '–' }
+function terbilang(num) {
+  const n = Math.floor(Math.abs(Number(num) || 0))
+  const sat = ['', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan', 'sembilan', 'sepuluh', 'sebelas']
+  function w(x) {
+    if (x < 12) return sat[x]
+    if (x < 20) return w(x - 10) + ' belas'
+    if (x < 100) return w(Math.floor(x / 10)) + ' puluh' + (x % 10 ? ' ' + w(x % 10) : '')
+    if (x < 200) return 'seratus' + (x - 100 ? ' ' + w(x - 100) : '')
+    if (x < 1000) return w(Math.floor(x / 100)) + ' ratus' + (x % 100 ? ' ' + w(x % 100) : '')
+    if (x < 2000) return 'seribu' + (x - 1000 ? ' ' + w(x - 1000) : '')
+    if (x < 1e6) return w(Math.floor(x / 1000)) + ' ribu' + (x % 1000 ? ' ' + w(x % 1000) : '')
+    if (x < 1e9) return w(Math.floor(x / 1e6)) + ' juta' + (x % 1e6 ? ' ' + w(x % 1e6) : '')
+    if (x < 1e12) return w(Math.floor(x / 1e9)) + ' miliar' + (x % 1e9 ? ' ' + w(x % 1e9) : '')
+    return w(Math.floor(x / 1e12)) + ' triliun' + (x % 1e12 ? ' ' + w(x % 1e12) : '')
+  }
+  const words = (n === 0 ? 'nol' : w(n)).replace(/\s+/g, ' ').trim()
+  const cap = words.charAt(0).toUpperCase() + words.slice(1)
+  return cap + ' rupiah'
+}
 function fmtDate(s) {
   if (!s) return '–'
   return new Date(s + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
@@ -226,57 +245,148 @@ function printDocument(doc) {
   }
 
   if (doc.type === 'Invoice') {
-    const tax = Math.round((doc.subtotal || 0) * (doc.taxPct || 0) / 100)
-    const rows = doc.items.map((it, i) => `<tr>
-      <td style="padding:8px 10px;border-bottom:1px solid #f3f4f6;text-align:center">${i+1}</td>
-      <td style="padding:8px 10px;border-bottom:1px solid #f3f4f6">${it.name}</td>
-      <td style="padding:8px 10px;border-bottom:1px solid #f3f4f6;text-align:right">${it.qty}</td>
-      <td style="padding:8px 10px;border-bottom:1px solid #f3f4f6">${it.unit}</td>
-      <td style="padding:8px 10px;border-bottom:1px solid #f3f4f6;text-align:right">Rp ${(+it.price||0).toLocaleString('id-ID')}</td>
-      <td style="padding:8px 10px;border-bottom:1px solid #f3f4f6;text-align:right;font-weight:600">Rp ${(+it.total||0).toLocaleString('id-ID')}</td>
+    const teal = '#1AA3BC', tealDark = '#0E7C91'
+    const n2 = v => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    const dmy = s => s ? new Date(s + 'T00:00:00').toLocaleDateString('en-GB') : '-'
+    const saldo = doc.status === 'paid' ? 0 : (doc.total || 0)
+    const words = terbilang(doc.total).replace(/ rupiah$/i, '')
+    const bankLine = doc.bankName
+      ? `${doc.bankName} ${doc.accountNumber || ''} A/N ${(doc.accountName || '').toUpperCase()}`
+      : '—'
+
+    const itemRows = doc.items.map((it, i) => `<tr style="${i % 2 ? 'background:#f6fbfc' : ''}">
+      <td style="padding:11px 12px;text-align:center;font-size:9.5pt;color:#64748b;vertical-align:top">${i + 1}</td>
+      <td style="padding:11px 12px;font-size:10pt;color:#0f172a;vertical-align:top">${it.name || ''}</td>
+      <td style="padding:11px 12px;text-align:right;font-size:10pt;color:#0f172a;vertical-align:top;white-space:nowrap">${it.qty ?? ''}<div style="font-size:8.5pt;color:#94a3b8">${it.unit || ''}</div></td>
+      <td style="padding:11px 12px;text-align:right;font-size:10pt;color:#334155;vertical-align:top;white-space:nowrap">${n2(it.price)}</td>
+      <td style="padding:11px 12px;text-align:right;font-size:10pt;color:#0f172a;vertical-align:top;white-space:nowrap">${n2(it.total)}</td>
     </tr>`).join('')
-    const bankBlock = doc.bankName ? `
-      <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:14px 16px;margin-bottom:20px">
-        <div style="font-size:9.5pt;font-weight:700;color:#1d4ed8;margin-bottom:8px;text-transform:uppercase;letter-spacing:.04em">Informasi Pembayaran</div>
-        <table><tbody>
-          <tr><td style="color:#6b7280;font-size:10pt;padding:2px 24px 2px 0">Bank</td><td style="font-weight:600;font-size:10pt">${doc.bankName}</td></tr>
-          <tr><td style="color:#6b7280;font-size:10pt;padding:2px 24px 2px 0">No. Rekening</td><td style="font-weight:800;font-size:12pt;color:#1d4ed8">${doc.accountNumber}</td></tr>
-          <tr><td style="color:#6b7280;font-size:10pt;padding:2px 24px 2px 0">Atas Nama</td><td style="font-weight:600;font-size:10pt">${doc.accountName}</td></tr>
-        </tbody></table>
-      </div>` : ''
-    body = `
-      <table style="margin-bottom:20px"><tbody>${meta([
-        ['Tgl. Invoice', fmtDate(doc.date)],
-        doc.dueDate ? ['Jatuh Tempo', fmtDate(doc.dueDate)] : null,
-        doc.refNumber ? ['Ref. Sales Order', doc.refNumber] : null,
-        doc.paymentTerms ? ['Termin Pembayaran', doc.paymentTerms] : null,
-        ['Status', (STATUS_CFG[doc.status]||{}).label || doc.status],
-      ])}</tbody></table>
-      ${clientBox('Ditagihkan Kepada', doc.clientName, doc.clientAddress, doc.clientPhone)}
-      <table style="width:100%;border-collapse:collapse;margin-bottom:20px">
-        ${th([{l:'No',a:'center'},{l:'Deskripsi'},{l:'Qty',a:'right'},{l:'Satuan'},{l:'Harga Satuan',a:'right'},{l:'Total',a:'right'}])}
-        <tbody>${rows}</tbody>
-      </table>
-      <div style="display:flex;justify-content:flex-end;margin-bottom:24px">
-        <table style="min-width:270px">
-          <tr><td style="padding:4px 12px;color:#6b7280;font-size:10pt">Subtotal</td><td style="padding:4px 12px;text-align:right;font-size:10pt">Rp ${(+doc.subtotal||0).toLocaleString('id-ID')}</td></tr>
-          ${doc.taxPct ? `<tr><td style="padding:4px 12px;color:#6b7280;font-size:10pt">PPN ${doc.taxPct}%</td><td style="padding:4px 12px;text-align:right;font-size:10pt">Rp ${tax.toLocaleString('id-ID')}</td></tr>` : ''}
-          ${doc.discount ? `<tr><td style="padding:4px 12px;color:#6b7280;font-size:10pt">Diskon</td><td style="padding:4px 12px;text-align:right;font-size:10pt;color:#ef4444">− Rp ${(+doc.discount).toLocaleString('id-ID')}</td></tr>` : ''}
-          <tr style="background:${ac}18"><td style="padding:10px 12px;font-weight:700;font-size:12pt;color:${ac};border-top:2px solid ${ac}">TOTAL TAGIHAN</td><td style="padding:10px 12px;text-align:right;font-weight:800;font-size:13pt;color:${ac};border-top:2px solid ${ac}">Rp ${(+doc.total||0).toLocaleString('id-ID')}</td></tr>
-        </table>
-      </div>
-      ${bankBlock}
-      ${notes}
-      <div style="margin-top:8px;padding:12px 16px;background:#f9fafb;border-radius:8px;font-size:9.5pt;color:#6b7280">
-        Dokumen ini berlaku sebagai tagihan resmi dari <strong>${co.name}</strong>. Harap melakukan pembayaran sebelum tanggal jatuh tempo.
-      </div>
-      ${sig({title:'Diterbitkan oleh,',name:doc.createdByName||'',role:'UD. Nelayan Widya Jaya'},{title:'Diterima oleh,',name:'(________________________)',role:doc.clientName})}
-      <div style="margin-top:32px;padding-top:14px;border-top:1px solid #e5e7eb;text-align:center;color:#9ca3af;font-size:8.5pt">
-        ${co.name} | ${co.address} | ${co.phone} | ${co.email||''}
-      </div>`
+
+    const terms = [
+      'Produk yang dikirim adalah produk fresh sesuai spesifikasi pesanan dan kesepakatan bersama.',
+      'Berat dihitung berdasarkan timbangan saat barang diterima.',
+      'Komplain terkait kualitas atau jumlah barang wajib disampaikan maksimal 1x24 jam setelah barang diterima.',
+      'Barang yang sudah diterima dalam kondisi baik tidak dapat dikembalikan.',
+      'Pembayaran dilakukan sesuai kesepakatan yang tertera pada invoice.',
+    ].map((t, i) => `<div style="font-size:8.5pt;color:#64748b;margin-bottom:3px;line-height:1.5">${i + 1}. ${t}</div>`).join('')
+
+    const logoUrl = (typeof window !== 'undefined' && window.location ? window.location.origin : '') + '/logo-nwj.webp'
+    const logo = `<img src="${logoUrl}" alt="Logo ${co.name || ''}" style="width:148px;height:auto;display:block" onerror="this.style.display='none'" />`
+
+    const waveTop = `<svg viewBox="0 0 794 112" preserveAspectRatio="none" width="100%" height="112" style="display:block">
+      <path d="M0,0 H794 V50 C650,96 560,34 410,60 C270,84 140,36 0,72 Z" fill="${teal}"/>
+      <path d="M0,0 H794 V32 C620,78 540,22 380,50 C250,72 120,28 0,54 Z" fill="${tealDark}" opacity="0.55"/>
+    </svg>`
+    const waveBottom = `<svg viewBox="0 0 794 64" preserveAspectRatio="none" width="100%" height="64" style="display:block">
+      <path d="M0,64 H794 V26 C650,-10 540,44 380,20 C250,0 120,42 0,16 Z" fill="${teal}"/>
+    </svg>`
+
+    body = `<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><title>${doc.number}</title>
+<style>
+@page{size:A4;margin:0}*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Arial,Helvetica,sans-serif;color:#1a1a2e;background:#fff}
+@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style></head><body>
+
+${waveTop}
+
+<div style="padding:4px 40px 30px">
+
+  <!-- Brand + Invoice title -->
+  <div style="display:flex;justify-content:space-between;align-items:flex-start">
+    <div>
+      ${logo}
+      <div style="font-size:11pt;font-weight:800;color:${tealDark};letter-spacing:.04em;margin-top:6px">${(co.name || '').toUpperCase()}</div>
+      <div style="font-size:8.5pt;color:#94a3b8;letter-spacing:.22em;text-transform:uppercase">Supplier</div>
+    </div>
+    <div style="text-align:right">
+      <div style="font-size:30pt;font-weight:300;color:${teal};line-height:1">Invoice</div>
+      <div style="font-size:10pt;font-weight:700;color:#334155;margin-top:4px"># ${doc.number}</div>
+      <div style="font-size:9pt;color:#64748b;margin-top:16px;font-weight:700">Saldo Jatuh Tempo</div>
+      <div style="font-size:14pt;font-weight:800;color:#0f172a">IDR${n2(saldo)}</div>
+    </div>
+  </div>
+
+  <!-- Company address -->
+  <div style="margin-top:18px;font-size:9.5pt;color:#475569;line-height:1.6">
+    <div style="font-weight:700;color:#0f172a;font-size:10.5pt">${co.name || ''}</div>
+    ${co.address ? `<div>${co.address}</div>` : ''}
+    ${co.phone ? `<div>${co.phone}</div>` : ''}
+    ${co.email ? `<div>${co.email}</div>` : ''}
+  </div>
+
+  <!-- Bill-to + meta -->
+  <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:24px;margin-top:22px">
+    <div>
+      <div style="font-size:12pt;font-weight:700;color:#0f172a">${doc.clientName || ''}</div>
+      ${doc.clientAddress ? `<div style="font-size:9pt;color:#64748b;margin-top:2px">${doc.clientAddress}</div>` : ''}
+    </div>
+    <table style="border-collapse:collapse">
+      <tr><td style="padding:3px 0;font-size:9.5pt;color:#64748b;text-align:right">Tanggal Faktur&nbsp;:</td><td style="padding:3px 0 3px 18px;font-size:9.5pt;color:#0f172a;text-align:right;white-space:nowrap">${dmy(doc.date)}</td></tr>
+      <tr><td style="padding:3px 0;font-size:9.5pt;color:#64748b;text-align:right;vertical-align:top">Ketentuan&nbsp;:</td><td style="padding:3px 0 3px 18px;font-size:9.5pt;color:#0f172a;text-align:right">${doc.paymentTerms || 'Jatuh tempo di Kuitansi'}</td></tr>
+      <tr><td style="padding:3px 0;font-size:9.5pt;color:#64748b;text-align:right">Tanggal Jatuh Tempo&nbsp;:</td><td style="padding:3px 0 3px 18px;font-size:9.5pt;color:#0f172a;text-align:right;white-space:nowrap">${dmy(doc.dueDate || doc.date)}</td></tr>
+    </table>
+  </div>
+
+  <!-- Items -->
+  <table style="width:100%;border-collapse:collapse;margin-top:16px">
+    <thead><tr style="background:${teal}">
+      <th style="padding:9px 12px;text-align:center;font-size:9pt;font-weight:600;color:#fff;width:34px">#</th>
+      <th style="padding:9px 12px;text-align:left;font-size:9pt;font-weight:600;color:#fff">Deskripsi</th>
+      <th style="padding:9px 12px;text-align:right;font-size:9pt;font-weight:600;color:#fff">Qty</th>
+      <th style="padding:9px 12px;text-align:right;font-size:9pt;font-weight:600;color:#fff">Price</th>
+      <th style="padding:9px 12px;text-align:right;font-size:9pt;font-weight:600;color:#fff">Total</th>
+    </tr></thead>
+    <tbody>${itemRows}</tbody>
+  </table>
+
+  <!-- Totals -->
+  <div style="display:flex;justify-content:flex-end;margin-top:4px">
+    <table style="min-width:320px;border-collapse:collapse">
+      <tr>
+        <td style="padding:9px 12px;font-size:9.5pt;color:#475569;border-bottom:1px solid #eef2f7">Sub Total <span style="font-size:8pt;color:#94a3b8">(Inklusif Pajak)</span></td>
+        <td style="padding:9px 12px;font-size:10pt;color:#0f172a;text-align:right;border-bottom:1px solid #eef2f7;white-space:nowrap">${n2(doc.subtotal || doc.total)}</td>
+      </tr>
+      ${doc.discount ? `<tr><td style="padding:9px 12px;font-size:9.5pt;color:#475569;border-bottom:1px solid #eef2f7">Diskon</td><td style="padding:9px 12px;font-size:10pt;color:#ef4444;text-align:right;border-bottom:1px solid #eef2f7;white-space:nowrap">− ${n2(doc.discount)}</td></tr>` : ''}
+      <tr>
+        <td style="padding:10px 12px;font-size:11pt;font-weight:800;color:#0f172a;border-bottom:1px solid #eef2f7;text-align:right">Total</td>
+        <td style="padding:10px 12px;font-size:11pt;font-weight:800;color:#0f172a;text-align:right;border-bottom:1px solid #eef2f7;white-space:nowrap">IDR${n2(doc.total)}</td>
+      </tr>
+      <tr>
+        <td style="padding:11px 12px;font-size:10.5pt;font-weight:700;color:${tealDark};background:#e8f6f9">Saldo Jatuh Tempo</td>
+        <td style="padding:11px 12px;font-size:11pt;font-weight:800;color:${tealDark};background:#e8f6f9;text-align:right;white-space:nowrap">IDR${n2(saldo)}</td>
+      </tr>
+    </table>
+  </div>
+
+  <!-- Terbilang -->
+  <div style="text-align:right;margin-top:12px;font-size:9.5pt;color:#334155">
+    <span style="color:#64748b">Total dalam Huruf:</span> <strong style="font-style:italic">${words}</strong>
+  </div>
+
+  <!-- Thank you + payment -->
+  <div style="margin-top:28px;font-size:9pt;color:#64748b;line-height:1.6;max-width:560px">
+    Terima kasih telah berbisnis dengan kami. Kami berkomitmen menyediakan seafood fresh dan berkualitas terbaik untuk kebutuhan restaurant Anda.
+  </div>
+  <div style="margin-top:14px">
+    <div style="font-size:9.5pt;font-weight:700;color:#0f172a">Metode Pembayaran</div>
+    <div style="font-size:9.5pt;color:#475569;margin-top:2px">Transfer Rekening&nbsp;:&nbsp; <strong style="color:#0f172a">${bankLine}</strong></div>
+  </div>
+
+  <!-- Terms -->
+  <div style="margin-top:22px">
+    <div style="font-size:9.5pt;font-weight:700;color:#0f172a;margin-bottom:6px">Syarat &amp; Ketentuan</div>
+    ${terms}
+  </div>
+
+</div>
+
+${waveBottom}
+
+</body></html>`
   }
 
-  const html = `<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8">
+  const html = doc.type === 'Invoice' ? body : `<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8">
 <title>${doc.number}</title>
 <style>
 @page{size:A4;margin:0}*{box-sizing:border-box;margin:0;padding:0}
