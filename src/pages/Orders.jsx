@@ -137,6 +137,10 @@ export default function Orders() {
   const omzetBulan = monthSoList
     .filter(o => o.status !== 'cancelled')
     .reduce((a, o) => a + (+o.total || 0), 0)
+  // Omset total SEMUA bulan (semua SO kecuali batal)
+  const omzetTotal = soList
+    .filter(o => o.status !== 'cancelled')
+    .reduce((a, o) => a + (+o.total || 0), 0)
 
   const monthsWithData = [...new Set(
     [...soList, ...doList].map(o => (o.date || '').slice(0, 7)).filter(Boolean)
@@ -151,7 +155,8 @@ export default function Orders() {
       value: omzetBulan >= 1_000_000
         ? `Rp ${(omzetBulan / 1_000_000).toFixed(1).replace('.0', '')} jt`
         : `Rp ${omzetBulan.toLocaleString('id-ID')}`,
-      sub: 'semua SO bulan ini', Icon: TrendingUp, iconColor: '#7c3aed', iconBg: '#f5f3ff',
+      sub: `semua bulan: ${omzetTotal >= 1_000_000 ? `Rp ${(omzetTotal / 1_000_000).toFixed(1).replace('.0', '')} jt` : `Rp ${omzetTotal.toLocaleString('id-ID')}`}`,
+      Icon: TrendingUp, iconColor: '#7c3aed', iconBg: '#f5f3ff',
     },
   ]
 
