@@ -15,6 +15,7 @@ import Settings from './pages/Settings'
 import Deliveries from './pages/Deliveries'
 import Documents from './pages/Documents'
 import Jobdesk from './pages/Jobdesk'
+import Profit from './pages/Profit'
 import Products from './pages/Products'
 import Employees from './pages/Employees'
 
@@ -70,6 +71,7 @@ function AppRoutes() {
         <Route path="attendance" element={<FeatureRoute feature="attendance"><Attendance /></FeatureRoute>} />
         <Route path="clients" element={<FeatureRoute feature="clients"><Clients /></FeatureRoute>} />
         <Route path="jobdesk" element={<FeatureRoute feature="jobdesk"><Jobdesk /></FeatureRoute>} />
+        <Route path="profit" element={<FeatureRoute feature="profit"><Profit /></FeatureRoute>} />
         <Route path="products" element={<FeatureRoute feature="products"><Products /></FeatureRoute>} />
         <Route path="settings" element={<FeatureRoute feature="settings"><Settings /></FeatureRoute>} />
         <Route path="employees" element={<FeatureRoute feature="settings"><Employees /></FeatureRoute>} />
