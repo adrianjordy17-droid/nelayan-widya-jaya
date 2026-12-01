@@ -31,8 +31,8 @@ const inputStyle = {
 function StatCard({ label, value, sub, Icon, iconColor, iconBg }) {
   return (
     <div style={{
-      background: 'rgba(255,255,255,0.72)', backdropFilter: 'blur(24px) saturate(1.8)', WebkitBackdropFilter: 'blur(24px) saturate(1.8)', borderRadius: 16, padding: '18px 20px',
-      border: '1px solid rgba(255,255,255,0.88)', boxShadow: '0 2px 20px rgba(0,0,0,0.055), inset 0 1px 0 rgba(255,255,255,1)',
+      background: 'white', borderRadius: 14, padding: '18px 20px',
+      border: '1px solid #f1f5f9', boxShadow: '0 1px 3px rgba(15,23,42,0.06)',
     }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12 }}>
         <p style={{ fontSize: 11.5, fontWeight: 500, color: '#64748b', margin: 0 }}>{label}</p>
@@ -58,7 +58,6 @@ export default function Attendance() {
 
   const [log, setLog]                       = useState([])
   const [selfie, setSelfie]                 = useState(null)
-  const [selfieFile, setSelfieFile]         = useState(null)
   const [submitted, setSubmitted]           = useState(false)
   const [submittedPulang, setSubmittedPulang] = useState(false)
   const [dateView, setDateView]             = useState(today)
@@ -69,7 +68,6 @@ export default function Attendance() {
   const [totalEmployees, setTotalEmployees] = useState(0)
   const [schedule, setSchedule]             = useState(loadSchedule)
   const [schedForm, setSchedForm]           = useState(null)
-  const [reportMonth, setReportMonth]       = useState(() => new Date().toISOString().slice(0, 7))
   const fileRef = useRef()
 
   // ── Midnight detection: update today, reset check-in state ──
@@ -108,11 +106,6 @@ export default function Attendance() {
       .then(({ count }) => setTotalEmployees(count || 0))
   }, [canManage])
 
-  // ── Load work schedule from DB profile settings (overrides localStorage on first load) ──
-  useEffect(() => {
-    if (profile?.settings?.work_schedule) setSchedule(profile.settings.work_schedule)
-  }, [profile?.id])
-
   const todayLabel = format(new Date(), "EEEE, d MMMM yyyy", { locale: idLocale })
   const nowTime    = format(new Date(), 'HH:mm')
   const jamMasuk   = schedule.jamMasuk || '08:00'
@@ -120,32 +113,19 @@ export default function Attendance() {
   function handlePhoto(e) {
     const file = e.target.files[0]
     if (!file) return
-    setSelfieFile(file)
     setSelfie(URL.createObjectURL(file))
     e.target.value = ''
   }
 
   async function submitSelfie() {
     const status = timeStatus(nowTime, jamMasuk)
-    let photoUrl = null
-    if (selfieFile) {
-      try {
-        const ext = selfieFile.name.split('.').pop() || 'jpg'
-        const path = `${profile?.id || 'u'}-${today}-${nowTime.replace(':', '')}.${ext}`
-        const { error: upErr } = await supabase.storage.from('attendance-photos').upload(path, selfieFile, { upsert: true })
-        if (!upErr) {
-          const { data: { publicUrl } } = supabase.storage.from('attendance-photos').getPublicUrl(path)
-          photoUrl = publicUrl
-        }
-      } catch {}
-    }
     const entry = {
       name: profile?.name || 'User',
       role: profile?.role || 'staff',
       type: 'masuk',
       time: nowTime,
       date: today,
-      photo: photoUrl,
+      photo: null,
       status,
       catatan: status === 'telat' ? `Terlambat — jam masuk: ${jamMasuk}` : '',
     }
@@ -153,7 +133,6 @@ export default function Attendance() {
     setLog(prev => [data || { ...entry, id: Date.now() }, ...prev])
     setSubmitted(true)
     setSelfie(null)
-    setSelfieFile(null)
   }
 
   async function submitPulang() {
@@ -206,15 +185,9 @@ export default function Attendance() {
     await supabase.from('attendance').delete().eq('id', id)
   }
 
-  async function saveSchedule() {
+  function saveSchedule() {
     const s = { jamMasuk: schedForm.jamMasuk || '08:00' }
     localStorage.setItem('nwj_work_schedule', JSON.stringify(s))
-    if (user) {
-      try {
-        const cur = profile?.settings || {}
-        await supabase.from('profiles').update({ settings: { ...cur, work_schedule: s } }).eq('id', user.id)
-      } catch {}
-    }
     setSchedule(s)
     setSchedForm(null)
   }
@@ -235,22 +208,6 @@ export default function Attendance() {
   const myPulangEntry = log.find(e => e.date === today && e.name === profile?.name && e.type === 'pulang')
 
   const viewLog = log.filter(e => e.date === dateView)
-
-  // ── Monthly attendance report ──
-  const reportLog = log.filter(e => e.date.startsWith(reportMonth) && e.type === 'masuk')
-  const reportEmpMap = {}
-  reportLog.forEach(e => {
-    const n = e.name || '–'
-    if (!reportEmpMap[n]) reportEmpMap[n] = { name: n, hadir: 0, telat: 0, izin: 0, absen: 0 }
-    reportEmpMap[n][e.status] = (reportEmpMap[n][e.status] || 0) + 1
-  })
-  const reportRows = Object.values(reportEmpMap)
-    .map(r => ({ ...r, total: r.hadir + r.telat + r.izin + r.absen }))
-    .sort((a, b) => a.name.localeCompare(b.name))
-  const reportTotals = reportRows.reduce(
-    (acc, r) => ({ hadir: acc.hadir + r.hadir, telat: acc.telat + r.telat, izin: acc.izin + r.izin, absen: acc.absen + r.absen, total: acc.total + r.total }),
-    { hadir: 0, telat: 0, izin: 0, absen: 0, total: 0 }
-  )
 
   // ── Auto-fill jabatan when name selected in form ──
   function handleFormName(name) {
@@ -358,7 +315,7 @@ export default function Attendance() {
                       }}>
                         <CheckCircle size={15} /> Konfirmasi Hadir
                       </button>
-                      <button onClick={() => { setSelfie(null); setSelfieFile(null) }} style={{
+                      <button onClick={() => setSelfie(null)} style={{
                         display: 'flex', alignItems: 'center', gap: 6,
                         background: 'rgba(255,255,255,0.1)', color: 'white',
                         border: '1px solid rgba(255,255,255,0.2)',
@@ -398,14 +355,14 @@ export default function Attendance() {
 
       {/* ── Stat Cards ── */}
       {isStaff ? (
-        <div className="rg-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
           <StatCard label="Hadir"  value={myHadir} sub="bulan ini" Icon={UserCheck}    iconColor="#16a34a" iconBg="#f0fdf4" />
           <StatCard label="Telat"  value={myTelat} sub="bulan ini" Icon={Clock}        iconColor="#d97706" iconBg="#fffbeb" />
           <StatCard label="Izin"   value={myIzin}  sub="bulan ini" Icon={CalendarDays} iconColor="#2563eb" iconBg="#eff6ff" />
           <StatCard label="Absen"  value={myAbsen} sub="bulan ini" Icon={UserX}        iconColor="#dc2626" iconBg="#fef2f2" />
         </div>
       ) : (
-        <div className="rg-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
           <StatCard label="Hadir Hari Ini"  value={hadirAll}         sub="tepat waktu"          Icon={UserCheck} iconColor="#16a34a" iconBg="#f0fdf4" />
           <StatCard label="Telat"           value={telatAll}         sub="terlambat masuk"       Icon={Clock}     iconColor="#d97706" iconBg="#fffbeb" />
           <StatCard label="Absen"           value={absenAll}         sub="tidak hadir hari ini"  Icon={UserX}     iconColor="#dc2626" iconBg="#fef2f2" />
@@ -414,7 +371,7 @@ export default function Attendance() {
       )}
 
       {/* ── Log Absensi ── */}
-      <div style={{ background: 'rgba(255,255,255,0.72)', backdropFilter: 'blur(24px) saturate(1.8)', WebkitBackdropFilter: 'blur(24px) saturate(1.8)', borderRadius: 16, border: '1px solid rgba(255,255,255,0.88)', boxShadow: '0 2px 20px rgba(0,0,0,0.055), inset 0 1px 0 rgba(255,255,255,1)', overflow: 'hidden' }}>
+      <div style={{ background: 'white', borderRadius: 14, border: '1px solid #f1f5f9', boxShadow: '0 1px 3px rgba(15,23,42,0.06)', overflow: 'hidden' }}>
 
         <div style={{
           display: 'flex', flexWrap: 'wrap', alignItems: 'center',
@@ -452,7 +409,7 @@ export default function Attendance() {
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead>
-              <tr style={{ background: 'rgba(0,0,0,0.03)', borderBottom: '1px solid rgba(0,0,0,0.06)' }}>
+              <tr style={{ background: '#f8fafc', borderBottom: '1px solid #f1f5f9' }}>
                 {(isStaff
                   ? ['Tipe', 'Jam', 'Status', 'Catatan', 'Foto']
                   : ['Nama', 'Jabatan', 'Tipe', 'Jam', 'Status', 'Catatan', 'Foto', 'Aksi']
@@ -554,78 +511,10 @@ export default function Attendance() {
         </div>
       </div>
 
-      {/* ── Laporan Absensi Bulanan (canManage only) ── */}
-      {canManage && (
-        <div style={{ background: 'rgba(255,255,255,0.72)', backdropFilter: 'blur(24px) saturate(1.8)', WebkitBackdropFilter: 'blur(24px) saturate(1.8)', borderRadius: 16, border: '1px solid rgba(255,255,255,0.88)', boxShadow: '0 2px 20px rgba(0,0,0,0.055), inset 0 1px 0 rgba(255,255,255,1)', overflow: 'hidden' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid #f1f5f9', gap: 10 }}>
-            <div>
-              <p style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', margin: '0 0 2px' }}>Laporan Absensi Bulanan</p>
-              <p style={{ fontSize: 11.5, color: '#94a3b8', margin: 0 }}>
-                {reportRows.length} karyawan · {reportTotals.total} total presensi masuk
-              </p>
-            </div>
-            <input
-              type="month" value={reportMonth}
-              onChange={e => setReportMonth(e.target.value)}
-              style={{ border: '1.5px solid #e2e8f0', borderRadius: 10, padding: '8px 12px', fontSize: 13, outline: 'none', color: '#0f172a', background: 'white' }}
-            />
-          </div>
-
-          {reportRows.length === 0 ? (
-            <div style={{ padding: '36px 20px', textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>
-              Tidak ada data absensi untuk bulan ini.
-            </div>
-          ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <thead>
-                  <tr style={{ background: 'rgba(0,0,0,0.03)', borderBottom: '1px solid rgba(0,0,0,0.06)' }}>
-                    {['Karyawan', 'Hadir', 'Telat', 'Izin', 'Absen', 'Total'].map((h, i) => (
-                      <th key={h} style={{ padding: '10px 16px', fontSize: 11, fontWeight: 600, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: i === 0 ? 'left' : 'center', whiteSpace: 'nowrap' }}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {reportRows.map((row, idx) => (
-                    <tr key={row.name} style={{ borderBottom: idx < reportRows.length - 1 ? '1px solid #f8fafc' : '1px solid #f1f5f9' }}
-                      onMouseEnter={e => e.currentTarget.style.background = '#fafafa'}
-                      onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                      <td style={{ padding: '11px 16px', fontWeight: 600, color: '#0f172a' }}>{row.name}</td>
-                      <td style={{ padding: '11px 16px', textAlign: 'center' }}>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: '#16a34a', background: '#f0fdf4', padding: '3px 10px', borderRadius: 20, display: 'inline-block', minWidth: 28 }}>{row.hadir}</span>
-                      </td>
-                      <td style={{ padding: '11px 16px', textAlign: 'center' }}>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: row.telat > 0 ? '#d97706' : '#94a3b8', background: row.telat > 0 ? '#fffbeb' : '#f8fafc', padding: '3px 10px', borderRadius: 20, display: 'inline-block', minWidth: 28 }}>{row.telat}</span>
-                      </td>
-                      <td style={{ padding: '11px 16px', textAlign: 'center' }}>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: row.izin > 0 ? '#2563eb' : '#94a3b8', background: row.izin > 0 ? '#eff6ff' : '#f8fafc', padding: '3px 10px', borderRadius: 20, display: 'inline-block', minWidth: 28 }}>{row.izin}</span>
-                      </td>
-                      <td style={{ padding: '11px 16px', textAlign: 'center' }}>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: row.absen > 0 ? '#dc2626' : '#94a3b8', background: row.absen > 0 ? '#fef2f2' : '#f8fafc', padding: '3px 10px', borderRadius: 20, display: 'inline-block', minWidth: 28 }}>{row.absen}</span>
-                      </td>
-                      <td style={{ padding: '11px 16px', textAlign: 'center', fontWeight: 700, color: '#0f172a' }}>{row.total}</td>
-                    </tr>
-                  ))}
-                  {/* Totals row */}
-                  <tr style={{ background: 'rgba(0,0,0,0.02)', borderTop: '1.5px solid #e2e8f0' }}>
-                    <td style={{ padding: '10px 16px', fontWeight: 700, color: '#64748b', fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Total</td>
-                    <td style={{ padding: '10px 16px', textAlign: 'center', fontWeight: 700, color: '#16a34a' }}>{reportTotals.hadir}</td>
-                    <td style={{ padding: '10px 16px', textAlign: 'center', fontWeight: 700, color: reportTotals.telat > 0 ? '#d97706' : '#94a3b8' }}>{reportTotals.telat}</td>
-                    <td style={{ padding: '10px 16px', textAlign: 'center', fontWeight: 700, color: reportTotals.izin > 0 ? '#2563eb' : '#94a3b8' }}>{reportTotals.izin}</td>
-                    <td style={{ padding: '10px 16px', textAlign: 'center', fontWeight: 700, color: reportTotals.absen > 0 ? '#dc2626' : '#94a3b8' }}>{reportTotals.absen}</td>
-                    <td style={{ padding: '10px 16px', textAlign: 'center', fontWeight: 700, color: '#0f172a' }}>{reportTotals.total}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* ── Modal: Atur Jam Kerja (owner only) ── */}
       {schedForm && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div style={{ background: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(48px) saturate(2)', WebkitBackdropFilter: 'blur(48px) saturate(2)', borderRadius: 20, boxShadow: '0 24px 80px rgba(0,0,0,0.16), inset 0 1px 0 rgba(255,255,255,1)', border: '1px solid rgba(255,255,255,0.9)', width: '100%', maxWidth: 380 }}>
+          <div style={{ background: 'white', borderRadius: 18, boxShadow: '0 20px 60px rgba(15,23,42,0.15)', width: '100%', maxWidth: 380 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '18px 24px', borderBottom: '1px solid #f1f5f9' }}>
               <h3 style={{ fontSize: 15, fontWeight: 700, color: '#0f172a', margin: 0 }}>Atur Jam Kerja</h3>
               <button onClick={() => setSchedForm(null)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#94a3b8', display: 'flex' }}>
@@ -668,7 +557,7 @@ export default function Attendance() {
       {/* ── Modal: Tambah / Edit (manager only) ── */}
       {modal && form && canManage && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div style={{ background: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(48px) saturate(2)', WebkitBackdropFilter: 'blur(48px) saturate(2)', borderRadius: 20, boxShadow: '0 24px 80px rgba(0,0,0,0.16), inset 0 1px 0 rgba(255,255,255,1)', border: '1px solid rgba(255,255,255,0.9)', width: '100%', maxWidth: 460 }}>
+          <div style={{ background: 'white', borderRadius: 18, boxShadow: '0 20px 60px rgba(15,23,42,0.15)', width: '100%', maxWidth: 460 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '18px 24px', borderBottom: '1px solid #f1f5f9' }}>
               <h3 style={{ fontSize: 15, fontWeight: 700, color: '#0f172a', margin: 0 }}>
                 {modal === 'edit' ? 'Edit Absensi' : 'Tambah Absensi Manual'}
@@ -677,7 +566,7 @@ export default function Attendance() {
                 <X size={20} />
               </button>
             </div>
-            <div className="rg-2" style={{ padding: '20px 24px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+            <div style={{ padding: '20px 24px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
               <div>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 6 }}>Nama Karyawan</label>
                 {staffList.length > 0 ? (
@@ -738,7 +627,7 @@ export default function Attendance() {
       {/* ── Modal: Konfirmasi Hapus (manager only) ── */}
       {deleteConfirm && canManage && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div style={{ background: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(48px) saturate(2)', WebkitBackdropFilter: 'blur(48px) saturate(2)', borderRadius: 20, boxShadow: '0 24px 80px rgba(0,0,0,0.16), inset 0 1px 0 rgba(255,255,255,1)', border: '1px solid rgba(255,255,255,0.9)', padding: '32px 28px', maxWidth: 360, width: '100%', textAlign: 'center' }}>
+          <div style={{ background: 'white', borderRadius: 18, boxShadow: '0 20px 60px rgba(15,23,42,0.15)', padding: '32px 28px', maxWidth: 360, width: '100%', textAlign: 'center' }}>
             <div style={{ width: 48, height: 48, background: '#fef2f2', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
               <Trash2 size={22} color="#dc2626" />
             </div>

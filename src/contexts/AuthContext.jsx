@@ -10,9 +10,9 @@ export const ROLES = {
 }
 
 const ROLE_PERMISSIONS = {
-  owner: ['orders', 'stock', 'reports', 'attendance', 'clients', 'settings', 'users', 'deliveries', 'documents', 'jobdesk', 'products', 'bookkeeping', 'suppliers', 'purchases', 'payroll'],
-  admin: ['orders', 'stock', 'reports', 'attendance', 'clients', 'settings', 'deliveries', 'documents', 'jobdesk', 'products', 'bookkeeping', 'suppliers', 'purchases'],
-  staff: ['attendance', 'deliveries', 'documents', 'products'],
+  owner: ['orders', 'stock', 'reports', 'attendance', 'clients', 'settings', 'users', 'deliveries', 'documents', 'jobdesk', 'products'],
+  admin: ['orders', 'stock', 'reports', 'attendance', 'clients', 'settings', 'deliveries', 'documents', 'jobdesk', 'products'],
+  staff: ['attendance', 'documents', 'products'],
 }
 
 export function AuthProvider({ children }) {
@@ -42,12 +42,6 @@ export function AuthProvider({ children }) {
     setLoading(false)
   }
 
-  async function refreshProfile() {
-    if (!user) return
-    const { data } = await supabase.from('profiles').select('*').eq('id', user.id).single()
-    if (data) setProfile(data)
-  }
-
   async function signIn(email, password) {
     const { error } = await supabase.auth.signInWithPassword({ email, password })
     return { error }
@@ -68,7 +62,7 @@ export function AuthProvider({ children }) {
     return profile?.role === role
   }
 
-  const value = { user, profile, loading, signIn, signOut, hasPermission, isRole, ROLES, refreshProfile }
+  const value = { user, profile, loading, signIn, signOut, hasPermission, isRole, ROLES }
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

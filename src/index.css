@@ -15,111 +15,13 @@
 
 body {
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  background-color: #eef2f7;
+  background-color: #f0f9ff;
   color: #1e293b;
 }
 
 #root {
   min-height: 100vh;
 }
-
-/* ═══════════════ DARK MODE ═══════════════
-   Aplikasi pakai inline-style, jadi tema gelap di-handle lewat override
-   berdasarkan nilai warna yang di-serialize browser (hex -> rgb, rgba pakai spasi).
-   Aktif hanya saat <html data-theme="dark">. */
-:root[data-theme="dark"] { color-scheme: dark; }
-:root[data-theme="dark"] body { background-color: #0A2040; color: #e8edf5; }
-:root[data-theme="dark"] main { color: #e8edf5; }
-
-/* Kartu kaca (GLASS recipe rgba .72) -> kaca navy */
-:root[data-theme="dark"] [style*="rgba(255, 255, 255, 0.72)"] {
-  background-color: rgba(20, 34, 64, 0.58) !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
-}
-/* Kaca tebal / modal / popover (.92 / .82) */
-:root[data-theme="dark"] [style*="rgba(255, 255, 255, 0.92)"],
-:root[data-theme="dark"] [style*="rgba(255, 255, 255, 0.82)"] {
-  background-color: rgba(13, 27, 52, 0.96) !important;
-  border-color: rgba(255, 255, 255, 0.1) !important;
-}
-/* Panel / chip abu terang (#f2f2f7, #f8fafc, #fafafa, #f0f0f0) -> navy tipis */
-:root[data-theme="dark"] [style*="rgb(242, 242, 247)"],
-:root[data-theme="dark"] [style*="rgb(248, 250, 252)"],
-:root[data-theme="dark"] [style*="rgb(250, 250, 250)"],
-:root[data-theme="dark"] [style*="rgb(240, 240, 240)"] {
-  background-color: rgba(40, 58, 96, 0.55) !important;
-}
-/* Latar putih -> navy. PENTING: named color 'white' TIDAK di-convert browser ke
-   rgb (beda dgn hex), jadi harus match keyword 'white'. Aman: 'background: white'
-   ga akan kena teks putih (yg itu 'color: white'). */
-:root[data-theme="dark"] [style*="background: white"],
-:root[data-theme="dark"] [style*="background:white"],
-:root[data-theme="dark"] [style*="background: rgb(255, 255, 255)"],
-:root[data-theme="dark"] [style*="background-color: white"],
-:root[data-theme="dark"] [style*="background-color: rgb(255, 255, 255)"] {
-  background-color: rgba(20, 34, 64, 0.5) !important;
-}
-/* Teks biru gelap (yg biasanya di atas latar putih) -> biru terang biar kebaca */
-:root[data-theme="dark"] [style*="rgb(30, 58, 138)"],
-:root[data-theme="dark"] [style*="rgb(30, 64, 175)"] {
-  color: #93c5fd !important;
-}
-/* Neutral abu (e5e5ea, e2e8f0, d1d1d6) — dipakai byk sbg BORDER: bikin halus */
-:root[data-theme="dark"] [style*="rgb(229, 229, 234)"],
-:root[data-theme="dark"] [style*="rgb(226, 232, 240)"],
-:root[data-theme="dark"] [style*="rgb(209, 209, 214)"] {
-  border-color: rgba(255, 255, 255, 0.14) !important;
-}
-/* Chip / pill / tombol berlatar abu terang -> navy biar teks kebaca */
-:root[data-theme="dark"] button[style*="rgb(229, 229, 234)"],
-:root[data-theme="dark"] button[style*="rgb(241, 245, 249)"],
-:root[data-theme="dark"] [style*="rgb(241, 245, 249)"][style*="border-radius: 99"],
-:root[data-theme="dark"] [style*="rgb(226, 232, 240)"][style*="border-radius: 99"] {
-  background-color: rgba(40, 58, 96, 0.6) !important;
-}
-/* Teks gelap utama -> terang (1c1c1e, 0f172a, 1d1d1f, 1e293b, 3c3c43) */
-:root[data-theme="dark"] [style*="rgb(28, 28, 30)"],
-:root[data-theme="dark"] [style*="rgb(15, 23, 42)"],
-:root[data-theme="dark"] [style*="rgb(29, 29, 31)"],
-:root[data-theme="dark"] [style*="rgb(30, 41, 59)"],
-:root[data-theme="dark"] [style*="rgb(60, 60, 67)"] {
-  color: #eef2f8 !important;
-}
-/* Teks abu sekunder -> lebih terang (8e8e93, 6e6e73, 64748b, 475569, 94a3b8, aeaeb2) */
-:root[data-theme="dark"] [style*="rgb(142, 142, 147)"],
-:root[data-theme="dark"] [style*="rgb(110, 110, 115)"],
-:root[data-theme="dark"] [style*="rgb(100, 116, 139)"],
-:root[data-theme="dark"] [style*="rgb(71, 85, 105)"],
-:root[data-theme="dark"] [style*="rgb(148, 163, 184)"],
-:root[data-theme="dark"] [style*="rgb(174, 174, 178)"] {
-  color: rgba(203, 213, 225, 0.66) !important;
-}
-/* Ikon lucide (stroke = warna literal). Yang gelap/abu -> terang; aksen dibiarkan */
-:root[data-theme="dark"] svg[stroke="#1c1c1e"],
-:root[data-theme="dark"] svg[stroke="#0f172a"],
-:root[data-theme="dark"] svg[stroke="#1d1d1f"],
-:root[data-theme="dark"] svg[stroke="#3c3c43"],
-:root[data-theme="dark"] svg[stroke="#1e293b"],
-:root[data-theme="dark"] svg[stroke="#475569"] { stroke: #dbe4f0 !important; }
-:root[data-theme="dark"] svg[stroke="#8e8e93"],
-:root[data-theme="dark"] svg[stroke="#6e6e73"],
-:root[data-theme="dark"] svg[stroke="#64748b"],
-:root[data-theme="dark"] svg[stroke="#94a3b8"],
-:root[data-theme="dark"] svg[stroke="#aeaeb2"],
-:root[data-theme="dark"] svg[stroke="#c7c7cc"] { stroke: rgba(203, 213, 225, 0.6) !important; }
-/* Input / select / textarea */
-:root[data-theme="dark"] input,
-:root[data-theme="dark"] select,
-:root[data-theme="dark"] textarea {
-  background-color: rgba(255, 255, 255, 0.06) !important;
-  color: #f1f5f9 !important;
-  border-color: rgba(255, 255, 255, 0.16) !important;
-}
-:root[data-theme="dark"] input::placeholder,
-:root[data-theme="dark"] textarea::placeholder { color: rgba(203, 213, 225, 0.4) !important; }
-/* Scrollbar gelap */
-:root[data-theme="dark"] ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 3px; }
-:root[data-theme="dark"] ::-webkit-scrollbar-track { background: transparent; }
 
 /* ── Scrollbar ── */
 .ocean-scrollbar::-webkit-scrollbar { width: 6px; }
@@ -185,33 +87,3 @@ body {
 .anim-fade-in    { animation: fadeIn 0.8s ease both; }
 .anim-slide-right{ animation: slideRight 0.6s ease both; }
 .anim-badge-pop  { animation: badgePop 0.5s cubic-bezier(.34,1.56,.64,1) both; }
-
-/* ── Liquid glass input placeholder ── */
-.glass-input::placeholder { color: rgba(255,255,255,0.32); }
-
-/* ── Responsive grid utilities (mobile-first, !important overrides inline styles) ── */
-@media (max-width: 767px) {
-  .rg-4 { grid-template-columns: repeat(2, 1fr) !important; gap: 8px !important; }
-  .rg-3 { grid-template-columns: repeat(2, 1fr) !important; gap: 8px !important; }
-  .rg-2 { grid-template-columns: 1fr !important; gap: 8px !important; }
-  .rw   { width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; }
-  .rw-modal { width: 92vw !important; max-width: 92vw !important; }
-}
-
-/* ── Floating seafood animation ── */
-@keyframes seafoodFloat {
-  0%, 100% { transform: translateY(0px); }
-  30%       { transform: translateY(-13px); }
-  65%       { transform: translateY(-5px); }
-}
-@keyframes seafoodFloat2 {
-  0%, 100% { transform: translateY(0px); }
-  40%       { transform: translateY(-16px); }
-  70%       { transform: translateY(-4px); }
-}
-@keyframes seafoodFloat3 {
-  0%, 100% { transform: translateY(0px); }
-  25%       { transform: translateY(-8px); }
-  60%       { transform: translateY(-18px); }
-  80%       { transform: translateY(-10px); }
-}

@@ -1,5 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
-import { createPortal } from 'react-dom'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, Search, Eye, X, ShoppingBag, Clock, CheckCircle2, TrendingUp, ChevronDown, ChevronLeft, ChevronRight, Calendar, Truck } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -69,7 +68,6 @@ export default function Orders() {
   const { isRole } = useAuth()
   const canEdit = isRole('admin') || isRole('owner')
 
-  const [isMobile, setIsMobile]           = useState(() => window.innerWidth < 768)
   const [soList, setSoList]               = useState([])
   const [doList, setDoList]               = useState([])
   const [selectedMonth, setSelectedMonth]   = useState(currentYM)
@@ -79,30 +77,6 @@ export default function Orders() {
   const [view, setView]                     = useState(null)
   const [updatingStatus, setUpdatingStatus] = useState(false)
   const [showMonthPicker, setShowMonthPicker] = useState(false)
-  const [pickerPos, setPickerPos] = useState(null)
-  const monthPickerRef = useRef(null)
-  const monthBtnRef = useRef(null)
-
-  useEffect(() => {
-    const handler = () => setIsMobile(window.innerWidth < 768)
-    window.addEventListener('resize', handler)
-    return () => window.removeEventListener('resize', handler)
-  }, [])
-
-  useEffect(() => {
-    if (!showMonthPicker) return
-    function handleOutside(e) {
-      if (monthPickerRef.current?.contains(e.target)) return
-      if (monthBtnRef.current?.contains(e.target)) return
-      setShowMonthPicker(false)
-    }
-    document.addEventListener('mousedown', handleOutside)
-    document.addEventListener('touchstart', handleOutside)
-    return () => {
-      document.removeEventListener('mousedown', handleOutside)
-      document.removeEventListener('touchstart', handleOutside)
-    }
-  }, [showMonthPicker])
 
   useEffect(() => {
     supabase.from('documents').select('*').in('type', ['SO', 'DO']).order('created_at', { ascending: false })
@@ -159,8 +133,9 @@ export default function Orders() {
   // Stats (SO-based)
   const draftCount = monthSoList.filter(o => o.status === 'draft').length
   const confCount  = monthSoList.filter(o => o.status === 'confirmed').length
+  // Omset = semua SO bulan ini KECUALI yang dibatalkan (draft langsung ikut masuk)
   const omzetBulan = monthSoList
-    .filter(o => o.status === 'confirmed' || o.status === 'delivered')
+    .filter(o => o.status !== 'cancelled')
     .reduce((a, o) => a + (+o.total || 0), 0)
 
   const monthsWithData = [...new Set(
@@ -176,7 +151,7 @@ export default function Orders() {
       value: omzetBulan >= 1_000_000
         ? `Rp ${(omzetBulan / 1_000_000).toFixed(1).replace('.0', '')} jt`
         : `Rp ${omzetBulan.toLocaleString('id-ID')}`,
-      sub: 'dikonfirmasi bulan ini', Icon: TrendingUp, iconColor: '#7c3aed', iconBg: '#f5f3ff',
+      sub: 'semua SO bulan ini', Icon: TrendingUp, iconColor: '#7c3aed', iconBg: '#f5f3ff',
     },
   ]
 
@@ -187,47 +162,63 @@ export default function Orders() {
       fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" }}>
 
       {/* Month Navigator */}
-      <div style={{ position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'rgba(255,255,255,0.72)', backdropFilter: 'blur(24px) saturate(1.8)', WebkitBackdropFilter: 'blur(24px) saturate(1.8)', borderRadius: 16, padding: '10px 14px', border: '1px solid rgba(255,255,255,0.88)', boxShadow: '0 2px 20px rgba(0,0,0,0.055), inset 0 1px 0 rgba(255,255,255,1)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'white', borderRadius: 14, padding: '14px 20px', border: '1px solid #f1f5f9', boxShadow: '0 1px 3px rgba(15,23,42,0.06)' }}>
         <button
           onClick={() => { setSelectedMonth(m => shiftMonth(m, -1)); setSearch(''); setStatusFilter('semua') }}
-          style={{ display: 'flex', alignItems: 'center', gap: 4, padding: isMobile ? '7px 10px' : '7px 12px', border: '1.5px solid #e2e8f0', borderRadius: 9, background: 'white', cursor: 'pointer', color: '#64748b', fontSize: 13, fontWeight: 600 }}
+          style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '7px 12px', border: '1.5px solid #e2e8f0', borderRadius: 9, background: 'white', cursor: 'pointer', color: '#64748b', fontSize: 13, fontWeight: 600 }}
         >
-          <ChevronLeft size={15} />
+          <ChevronLeft size={15} /> Sebelumnya
         </button>
 
         <div style={{ position: 'relative', textAlign: 'center' }}>
           <button
-            ref={monthBtnRef}
-            onClick={() => {
-              if (showMonthPicker) { setShowMonthPicker(false); return }
-              const rect = monthBtnRef.current.getBoundingClientRect()
-              setPickerPos({ top: rect.bottom + 8, left: rect.left + rect.width / 2 })
-              setShowMonthPicker(true)
-            }}
-            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, padding: '8px 16px', border: 'none', borderRadius: 10, background: '#eff6ff', cursor: 'pointer', color: '#2563eb', fontSize: 15, fontWeight: 700 }}
+            onClick={() => setShowMonthPicker(p => !p)}
+            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', border: 'none', borderRadius: 10, background: '#eff6ff', cursor: 'pointer', color: '#2563eb', fontSize: 15, fontWeight: 700 }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Calendar size={16} />
-              {fmtMonth(selectedMonth)}
-              <ChevronDown size={13} />
-            </div>
-            {isCurrentMonth && <span style={{ fontSize: 10, background: '#2563eb', color: 'white', borderRadius: 20, padding: '2px 7px', fontWeight: 700, lineHeight: 1.4 }}>Sekarang</span>}
+            <Calendar size={16} />
+            {fmtMonth(selectedMonth)}
+            {isCurrentMonth && <span style={{ fontSize: 10, background: '#2563eb', color: 'white', borderRadius: 20, padding: '2px 7px', fontWeight: 700 }}>Sekarang</span>}
+            <ChevronDown size={13} />
           </button>
+
+          {showMonthPicker && (
+            <>
+              <div onClick={() => setShowMonthPicker(false)} style={{ position: 'fixed', inset: 0, zIndex: 40 }} />
+              <div style={{ position: 'absolute', top: 'calc(100% + 8px)', left: '50%', transform: 'translateX(-50%)', background: 'white', borderRadius: 14, border: '1px solid #e2e8f0', boxShadow: '0 10px 40px rgba(15,23,42,0.12)', zIndex: 50, padding: 12, minWidth: 220, maxHeight: 280, overflowY: 'auto' }}>
+                <p style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em', margin: '0 0 8px 4px' }}>Pilih Bulan</p>
+                {monthsWithData.length === 0 && (
+                  <p style={{ fontSize: 12, color: '#94a3b8', textAlign: 'center', padding: '12px 0', margin: 0 }}>Belum ada data</p>
+                )}
+                {[...monthsWithData].reverse().map(ym => (
+                  <button key={ym} onClick={() => { setSelectedMonth(ym); setShowMonthPicker(false); setSearch(''); setStatusFilter('semua') }}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', padding: '9px 12px', borderRadius: 9, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, marginBottom: 2, textAlign: 'left',
+                      background: ym === selectedMonth ? '#eff6ff' : 'transparent',
+                      color: ym === selectedMonth ? '#2563eb' : '#0f172a',
+                    }}>
+                    {fmtMonth(ym)}
+                    <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 500 }}>
+                      {soList.filter(o => (o.date || '').startsWith(ym)).length} SO
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
 
         <button
           onClick={() => { setSelectedMonth(m => shiftMonth(m, 1)); setSearch(''); setStatusFilter('semua') }}
           disabled={isCurrentMonth}
-          style={{ display: 'flex', alignItems: 'center', gap: 4, padding: isMobile ? '7px 10px' : '7px 12px', border: '1.5px solid #e2e8f0', borderRadius: 9, background: isCurrentMonth ? '#f8fafc' : 'white', cursor: isCurrentMonth ? 'default' : 'pointer', color: isCurrentMonth ? '#cbd5e1' : '#64748b', fontSize: 13, fontWeight: 600 }}
+          style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '7px 12px', border: '1.5px solid #e2e8f0', borderRadius: 9, background: isCurrentMonth ? '#f8fafc' : 'white', cursor: isCurrentMonth ? 'default' : 'pointer', color: isCurrentMonth ? '#cbd5e1' : '#64748b', fontSize: 13, fontWeight: 600 }}
         >
-          <ChevronRight size={15} />
+          Berikutnya <ChevronRight size={15} />
         </button>
       </div>
 
       {/* Stats */}
-      <div className="rg-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
         {STATS.map(({ label, value, sub, Icon, iconColor, iconBg }) => (
-          <div key={label} style={{ background: 'rgba(255,255,255,0.72)', backdropFilter: 'blur(24px) saturate(1.8)', WebkitBackdropFilter: 'blur(24px) saturate(1.8)', borderRadius: 16, padding: '18px 20px', border: '1px solid rgba(255,255,255,0.88)', boxShadow: '0 2px 20px rgba(0,0,0,0.055), inset 0 1px 0 rgba(255,255,255,1)' }}>
+          <div key={label} style={{ background: 'white', borderRadius: 14, padding: '18px 20px', border: '1px solid #f1f5f9', boxShadow: '0 1px 3px rgba(15,23,42,0.06)' }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12 }}>
               <p style={{ fontSize: 11.5, fontWeight: 500, color: '#64748b', margin: 0, lineHeight: 1.3 }}>{label}</p>
               <div style={{ width: 34, height: 34, borderRadius: 9, background: iconBg, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -277,11 +268,11 @@ export default function Orders() {
       </div>
 
       {/* Table */}
-      <div style={{ background: 'rgba(255,255,255,0.72)', backdropFilter: 'blur(24px) saturate(1.8)', WebkitBackdropFilter: 'blur(24px) saturate(1.8)', borderRadius: 16, border: '1px solid rgba(255,255,255,0.88)', boxShadow: '0 2px 20px rgba(0,0,0,0.055), inset 0 1px 0 rgba(255,255,255,1)', overflow: 'hidden' }}>
+      <div style={{ background: 'white', borderRadius: 14, border: '1px solid #f1f5f9', boxShadow: '0 1px 3px rgba(15,23,42,0.06)', overflow: 'hidden' }}>
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 520 }}>
             <thead>
-              <tr style={{ background: 'rgba(0,0,0,0.03)', borderBottom: '1px solid rgba(0,0,0,0.06)' }}>
+              <tr style={{ background: '#f8fafc', borderBottom: '1px solid #f1f5f9' }}>
                 {[
                   isDoTab ? 'No. DO' : 'No. SO',
                   'Klien',
@@ -350,33 +341,10 @@ export default function Orders() {
         </div>
       </div>
 
-      {/* Month Picker Portal — rendered to document.body to escape backdropFilter stacking contexts */}
-      {showMonthPicker && pickerPos && createPortal(
-        <div ref={monthPickerRef} style={{ position: 'fixed', top: pickerPos.top, left: pickerPos.left, transform: 'translateX(-50%)', background: 'white', borderRadius: 14, border: '1px solid #e2e8f0', boxShadow: '0 10px 40px rgba(15,23,42,0.12)', zIndex: 9999, padding: 12, minWidth: 220, maxHeight: 280, overflowY: 'auto' }}>
-          <p style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em', margin: '0 0 8px 4px' }}>Pilih Bulan</p>
-          {monthsWithData.length === 0 && (
-            <p style={{ fontSize: 12, color: '#94a3b8', textAlign: 'center', padding: '12px 0', margin: 0 }}>Belum ada data</p>
-          )}
-          {[...monthsWithData].reverse().map(ym => (
-            <button key={ym} onClick={() => { setSelectedMonth(ym); setShowMonthPicker(false); setSearch(''); setStatusFilter('semua') }}
-              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', padding: '9px 12px', borderRadius: 9, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, marginBottom: 2, textAlign: 'left',
-                background: ym === selectedMonth ? '#eff6ff' : 'transparent',
-                color: ym === selectedMonth ? '#2563eb' : '#0f172a',
-              }}>
-              {fmtMonth(ym)}
-              <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 500 }}>
-                {soList.filter(o => (o.date || '').startsWith(ym)).length} SO
-              </span>
-            </button>
-          ))}
-        </div>,
-        document.body
-      )}
-
       {/* Detail Modal */}
       {view && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflowY: 'auto' }}>
-          <div style={{ background: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(48px) saturate(2)', WebkitBackdropFilter: 'blur(48px) saturate(2)', borderRadius: 20, boxShadow: '0 24px 80px rgba(0,0,0,0.16), inset 0 1px 0 rgba(255,255,255,1)', border: '1px solid rgba(255,255,255,0.9)', width: '100%', maxWidth: 640, margin: 'auto' }}>
+          <div style={{ background: 'white', borderRadius: 18, boxShadow: '0 20px 60px rgba(15,23,42,0.15)', width: '100%', maxWidth: 640, margin: 'auto' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 24px', borderBottom: '1px solid #f1f5f9' }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -393,7 +361,7 @@ export default function Orders() {
             </div>
 
             <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16, maxHeight: '65vh', overflowY: 'auto' }}>
-              <div className="rg-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 {[
                   { label: 'Tanggal', val: fmtDate(view.date) },
                   { label: 'Dibuat oleh', val: view.createdByName || '–' },
@@ -473,7 +441,7 @@ export default function Orders() {
                     </thead>
                     <tbody>
                       {(view.items || []).map((item, i) => (
-                        <tr key={i} style={{ borderTop: '1px solid rgba(0,0,0,0.05)' }}>
+                        <tr key={i} style={{ borderTop: '1px solid #f8fafc' }}>
                           <td style={{ padding: '10px 12px', color: '#0f172a' }}>{item.name}</td>
                           <td style={{ padding: '10px 12px', textAlign: 'right', color: '#64748b' }}>{item.qty} {item.unit}</td>
                           {canEdit && view.type === 'SO' && <>

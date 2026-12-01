@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Plus, Printer, X, Check, Trash2, FileText,
@@ -22,7 +22,6 @@ const STATUS_CFG = {
   pending:    { label: 'Menunggu',      color: '#5856d6', bg: '#f0f0ff' },
   confirmed:  { label: 'Dikonfirmasi',  color: '#007aff', bg: '#eff6ff' },
   dispatched: { label: 'Dikirim',       color: '#ff9500', bg: '#fff8e1' },
-  delayed:    { label: 'Terlambat',     color: '#ff3b30', bg: '#fff0f0' },
   delivered:  { label: 'Terkirim',      color: '#34c759', bg: '#f0fdf4' },
   received:   { label: 'Diterima',      color: '#34c759', bg: '#f0fdf4' },
   sent:       { label: 'Terkirim',      color: '#ff9500', bg: '#fff8e1' },
@@ -67,54 +66,15 @@ function recalcForm(f) {
   const tax = Math.round(sub * (+f.taxPct || 0) / 100)
   return { ...f, subtotal: sub, total: sub + tax - (+f.discount || 0) }
 }
-function calcDueDate(date, terms) {
-  if (!date || !terms) return ''
-  if (terms === 'Net Cash') return date
-  const days = terms === 'Net 7 hari' ? 7 : terms === 'Net 14 hari' ? 14 : null
-  if (!days) return ''
-  const d = new Date(date + 'T00:00:00')
-  d.setDate(d.getDate() + days)
-  return d.toISOString().slice(0, 10)
-}
-async function withRetry(fn, maxTries = 3) {
-  let lastErr
-  for (let i = 0; i < maxTries; i++) {
-    try { return await fn() } catch (err) {
-      lastErr = err
-      const isNetwork = err.message?.includes('Load failed') || err.message?.includes('Failed to fetch') || err.message?.includes('Network')
-      if (!isNetwork || i === maxTries - 1) throw err
-      await new Promise(r => setTimeout(r, 800 * (i + 1)))
-    }
-  }
-  throw lastErr
-}
-async function fetchProductPrices(items) {
-  const needPrice = items.filter(it => (it.price == null || it.price === '') && it.name?.trim())
-  if (!needPrice.length) return items
-  const names = needPrice.map(it => it.name.trim())
-  const { data: products } = await supabase.from('products').select('nama, harga_jual').in('nama', names)
-  const priceMap = {}
-  ;(products || []).forEach(p => { priceMap[p.nama.toLowerCase()] = p.harga_jual })
-  return items.map(it => {
-    if ((it.price == null || it.price === '') && it.name?.trim()) {
-      const price = priceMap[it.name.trim().toLowerCase()]
-      if (price != null) return recalcItem({ ...it, price })
-    }
-    return it
-  })
-}
 function emptyForm(type) {
-  const withPrice = type === 'SO' || type === 'Invoice' || type === 'DO'
-  const today = todayStr()
-  const defaultTerms = 'Net 14 hari'
+  const withPrice = type === 'SO' || type === 'Invoice'
   return {
-    type, date: today, status: 'draft',
+    type, date: todayStr(), status: type === 'DO' ? 'pending' : 'draft',
     clientName: '', clientAddress: '', clientPhone: '', clientPoNumber: '',
     refNumber: '', driverName: '', vehicle: '',
     items: [blankItem(withPrice)],
     subtotal: 0, taxPct: 0, discount: 0, total: 0,
-    dueDate: type === 'Invoice' ? calcDueDate(today, defaultTerms) : '',
-    paymentTerms: defaultTerms,
+    dueDate: '', paymentTerms: 'Net 14 hari',
     bankName: '', accountNumber: '', accountName: '',
     notes: '',
   }
@@ -360,7 +320,7 @@ function dbToDoc(r) {
 
 // ── ItemRow ──
 function ItemRow({ item, type, onChange, onDelete, isLast }) {
-  const withPrice    = type === 'SO' || type === 'Invoice' || type === 'DO'
+  const withPrice    = type === 'SO' || type === 'Invoice'
   const withReceived = type === 'GR'
   return (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '9px 0', borderBottom: isLast ? 'none' : '0.5px solid #f0f0f0', flexWrap: 'wrap' }}>
@@ -413,7 +373,7 @@ function SLabel({ text }) {
   return <p style={{ fontSize: 11, fontWeight: 600, color: '#6e6e73', textTransform: 'uppercase', letterSpacing: '0.06em', paddingLeft: 6, marginBottom: 7 }}>{text}</p>
 }
 function Card({ children }) {
-  return <div style={{ background: 'rgba(255,255,255,0.72)', backdropFilter: 'blur(24px) saturate(1.8)', WebkitBackdropFilter: 'blur(24px) saturate(1.8)', borderRadius: 14, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.88)', boxShadow: '0 2px 20px rgba(0,0,0,0.055), inset 0 1px 0 rgba(255,255,255,1)', marginBottom: 22 }}>{children}</div>
+  return <div style={{ background: 'white', borderRadius: 13, overflow: 'hidden', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)', marginBottom: 22 }}>{children}</div>
 }
 
 // ── Main ──
@@ -426,20 +386,15 @@ export default function Documents() {
   const [docs, setDocs]   = useState([])
   const [clients, setClients] = useState([])
   const [staffList, setStaffList] = useState([])
-  const [tab, setTab]     = useState(isStaff ? 'DO' : (location.state?.tab || 'all'))
+  const [tab, setTab]     = useState(isStaff ? 'DO' : 'all')
   const [menu, setMenu]   = useState(false)
   const [form, setForm]   = useState(null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved]   = useState(false)
   const [detail, setDetail] = useState(null)
-  const [confirmCancel, setConfirmCancel] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
   const [selectedMonth, setSelectedMonth] = useState(currentYM)
   const [liveMonth, setLiveMonth]         = useState(currentYM)
   const [showMonthPicker, setShowMonthPicker] = useState(false)
-  const [deliveryMap, setDeliveryMap] = useState({}) // { [doId]: delivery_report[] }
-  // When navigated from Beranda with { openId }, auto-open that document's detail.
-  const [pendingOpenId, setPendingOpenId] = useState(location.state?.openId || null)
 
   const navigate = useNavigate()
   const createType = form?.type || null
@@ -452,59 +407,13 @@ export default function Documents() {
       })
   }, [])
 
-  useEffect(() => {
-    supabase.from('delivery_reports')
-      .select('id,do_id,delivery_date,weight_sent,weight_received,photo_received_url,is_partial,partial_notes,created_by_name')
-      .not('do_id', 'is', null)
-      .then(({ data }) => {
-        if (!data) return
-        const map = {}
-        data.forEach(r => {
-          if (!map[r.do_id]) map[r.do_id] = []
-          map[r.do_id].push(r)
-        })
-        setDeliveryMap(map)
-      })
-  }, [])
-
-  // Auto-open creation if navigated from another page
+  // Auto-open creation if navigated from Orders page
   useEffect(() => {
     if (location.state?.createType) {
-      const { createType: type, refNumber, prefillDoc } = location.state
-      if (prefillDoc) {
-        // Full pre-fill from delivery report — no timeout needed
-        setForm({
-          ...emptyForm(type),
-          refNumber: prefillDoc.number || refNumber || '',
-          clientName: prefillDoc.clientName || '',
-          clientAddress: prefillDoc.clientAddress || '',
-          clientPhone: prefillDoc.clientPhone || '',
-          clientPoNumber: prefillDoc.clientPoNumber || '',
-          items: prefillDoc.items.length > 0 ? prefillDoc.items : [blankItem(false)],
-        })
-      } else {
-        openCreate(type)
-        if (refNumber) {
-          // Delay so docs list loads first (fillFromRef needs docs in state)
-          setTimeout(() => fillFromRef(refNumber), 600)
-        }
-      }
+      openCreate(location.state.createType)
       window.history.replaceState({}, document.title)
     }
   }, [])
-
-  // Open the requested document detail once docs have loaded (from Beranda).
-  useEffect(() => {
-    if (location.state?.openId) window.history.replaceState({}, document.title)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-  useEffect(() => {
-    if (pendingOpenId && docs.length) {
-      const doc = docs.find(d => d.id === pendingOpenId)
-      if (doc) { setDetail(doc); setConfirmCancel(false); setConfirmDelete(false) }
-      setPendingOpenId(null)
-    }
-  }, [pendingOpenId, docs])
 
   useEffect(() => {
     supabase.from('clients').select('id,name,address,phone').eq('active', true)
@@ -530,7 +439,7 @@ export default function Documents() {
 
   async function getNextNumber(type) {
     const prefix = type === 'Invoice' ? 'INV' : type
-    const ym = currentYM().replace('-', '')
+    const ym = new Date().toISOString().slice(0, 7).replace('-', '')
     const { count } = await supabase.from('documents').select('*', { count: 'exact', head: true })
       .eq('type', type).ilike('number', `${prefix}-${ym}-%`)
     return `${prefix}-${ym}-${String((count || 0) + 1).padStart(3, '0')}`
@@ -542,30 +451,22 @@ export default function Documents() {
     setSaved(false)
   }
 
-  async function openCreateFrom(type, sourceDoc) {
+  function openCreateFrom(type, sourceDoc) {
     const withPrice = type === 'SO' || type === 'Invoice'
-    let items = sourceDoc.items.map(it => ({
-      ...it, id: newId(),
-      price: withPrice ? (it.price ?? '') : null,
-      receivedQty: '',
-      condition: 'Baik',
-      total: withPrice ? (it.total ?? 0) : null,
-    }))
-    if (type === 'Invoice') {
-      items = await fetchProductPrices(items)
-    }
-    const baseForm = emptyForm(type)
-    const invoiceDate = sourceDoc.date || baseForm.date
     const f = {
-      ...baseForm,
+      ...emptyForm(type),
       clientName: sourceDoc.clientName,
       clientAddress: sourceDoc.clientAddress || '',
       clientPhone: sourceDoc.clientPhone || '',
       clientPoNumber: sourceDoc.clientPoNumber || '',
       refNumber: sourceDoc.number,
-      date: invoiceDate,
-      dueDate: type === 'Invoice' ? calcDueDate(invoiceDate, baseForm.paymentTerms) : baseForm.dueDate,
-      items,
+      items: sourceDoc.items.map(it => ({
+        ...it, id: newId(),
+        price: withPrice ? (it.price ?? '') : null,
+        receivedQty: '',
+        condition: 'Baik',
+        total: withPrice ? (it.total ?? 0) : null,
+      })),
     }
     setDetail(null)
     setForm(withPrice ? recalcForm(f) : f)
@@ -573,43 +474,14 @@ export default function Documents() {
     setSaved(false)
   }
 
-  async function cancelDoc(doc) {
-    const updated = { ...doc, status: 'cancelled' }
-    setDocs(prev => prev.map(d => d.id === doc.id ? updated : d))
-    setDetail(updated)
-    await supabase.from('documents').update({ status: 'cancelled' }).eq('id', doc.id)
-  }
-
-  async function deleteDoc(doc) {
-    await supabase.from('documents').delete().eq('id', doc.id)
-    setDocs(prev => prev.filter(d => d.id !== doc.id))
-    setDetail(null)
-    setConfirmDelete(false)
-  }
-
-  async function setDocStatus(doc, status) {
-    const updated = { ...doc, status }
-    setDocs(prev => prev.map(d => d.id === doc.id ? updated : d))
-    setDetail(updated)
-    await supabase.from('documents').update({ status }).eq('id', doc.id)
-  }
-
-  async function openEdit(doc) {
-    const withPrice = doc.type === 'SO' || doc.type === 'Invoice' || doc.type === 'DO'
-    let items = doc.items.map(it => ({ ...it, id: it.id || newId() }))
-    // For a DIRECT DO (no source SO), pre-fill missing prices from the product
-    // master so the value flows into omset. DOs made from an SO keep their SO
-    // pricing and are left untouched. User can still edit each price manually.
-    // Prices never print on the surat jalan.
-    if (doc.type === 'DO' && !doc.refNumber) {
-      try { items = await fetchProductPrices(items) } catch { /* keep items as-is */ }
-    }
+  function openEdit(doc) {
+    const withPrice = doc.type === 'SO' || doc.type === 'Invoice'
     const f = {
       editId: doc.id,
       type: doc.type, date: doc.date, status: doc.status,
       clientName: doc.clientName, clientAddress: doc.clientAddress || '', clientPhone: doc.clientPhone || '', clientPoNumber: doc.clientPoNumber || '',
       refNumber: doc.refNumber || '', driverName: doc.driverName || '', vehicle: doc.vehicle || '',
-      items,
+      items: doc.items.map(it => ({ ...it, id: it.id || newId() })),
       subtotal: doc.subtotal || 0, taxPct: doc.taxPct || 0, discount: doc.discount || 0, total: doc.total || 0,
       dueDate: doc.dueDate || '', paymentTerms: doc.paymentTerms || 'Net 14 hari',
       bankName: doc.bankName || '', accountNumber: doc.accountNumber || '', accountName: doc.accountName || '',
@@ -624,7 +496,7 @@ export default function Documents() {
   function setF(patch) {
     setForm(prev => {
       const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch }
-      return (next.type === 'SO' || next.type === 'Invoice' || next.type === 'DO') ? recalcForm(next) : next
+      return (next.type === 'SO' || next.type === 'Invoice') ? recalcForm(next) : next
     })
   }
 
@@ -648,31 +520,20 @@ export default function Documents() {
     else    setF({ clientName: name })
   }
 
-  async function fillFromRef(refNumber) {
+  function fillFromRef(refNumber) {
     setF({ refNumber })
     const ref = docs.find(d => d.number === refNumber)
     if (!ref) return
-    const isInvoice = form?.type === 'Invoice'
-    let items = ref.items.map(it => ({
-      ...it, id: newId(),
-      price: isInvoice ? (it.price ?? '') : null,
-      receivedQty: '', condition: 'Baik',
-      total: isInvoice ? (it.total ?? 0) : null,
+    setF(prev => ({
+      ...prev, refNumber,
+      clientName: ref.clientName, clientAddress: ref.clientAddress || '', clientPhone: ref.clientPhone || '',
+      items: ref.items.map(it => ({
+        ...it, id: newId(),
+        price: (prev.type === 'Invoice') ? it.price : null,
+        receivedQty: '', condition: 'Baik',
+        total: (prev.type === 'Invoice') ? it.total : null,
+      })),
     }))
-    if (isInvoice) {
-      items = await fetchProductPrices(items)
-    }
-    setF(prev => {
-      const newDate = ref.date || prev.date
-      const newDueDate = isInvoice ? calcDueDate(newDate, prev.paymentTerms) : prev.dueDate
-      return {
-        ...prev, refNumber,
-        date: newDate,
-        dueDate: newDueDate,
-        clientName: ref.clientName, clientAddress: ref.clientAddress || '', clientPhone: ref.clientPhone || '',
-        items,
-      }
-    })
   }
 
   async function pushDocToDB(doc, isNew) {
@@ -747,16 +608,16 @@ export default function Documents() {
         const orig = docs.find(d => d.id === form.editId) || {}
         const doc = buildDoc({ id: form.editId, number: orig.number || '', createdByName: orig.createdByName || profile?.name || '', createdAt: orig.createdAt || new Date().toISOString() })
         setDocs(prev => prev.map(d => d.id === form.editId ? doc : d))
-        await withRetry(() => pushDocToDB(doc, false))
+        await pushDocToDB(doc, false)
         if (doc.type === 'SO' && doc.status === 'confirmed' && orig.status !== 'confirmed') {
           await autoCreateDO(doc)
         }
       } else {
         const id = newId()
-        const number = await withRetry(() => getNextNumber(form.type))
+        const number = await getNextNumber(form.type)
         const doc = buildDoc({ id, number, createdByName: profile?.name || '', createdAt: new Date().toISOString() })
         setDocs(prev => [doc, ...prev])
-        await withRetry(() => pushDocToDB(doc, true))
+        await pushDocToDB(doc, true)
         if (doc.type === 'SO' && doc.status === 'confirmed') {
           await autoCreateDO(doc)
         }
@@ -764,10 +625,7 @@ export default function Documents() {
       setSaved(true)
       setTimeout(() => { setSaved(false); setForm(null) }, 900)
     } catch (err) {
-      const isNetwork = err.message?.includes('Load failed') || err.message?.includes('Failed to fetch')
-      alert(isNetwork
-        ? 'Gagal menyimpan: koneksi bermasalah. Coba lagi sebentar.'
-        : 'Gagal menyimpan: ' + err.message)
+      alert('Gagal menyimpan: ' + err.message)
     } finally { setSaving(false) }
   }
 
@@ -775,31 +633,15 @@ export default function Documents() {
   const visibleDocs = isStaff
     ? docs.filter(d => d.type === 'DO' && d.status === 'dispatched' && d.driverName?.toLowerCase() === myName)
     : docs.filter(d => !(d.type === 'SO' && d.status === 'confirmed'))
-  const grByDoRef = new Set(docs.filter(d => d.type === 'GR').map(d => d.refNumber).filter(Boolean))
-  const partialDOs  = visibleDocs.filter(d =>
-    d.type === 'DO' &&
-    !grByDoRef.has(d.number) &&
-    (deliveryMap[d.id] || []).some(r => r.is_partial)
-  )
-  const draftDOs    = visibleDocs.filter(d => d.type === 'DO' && d.status === 'draft')
-  const soDrafts    = visibleDocs.filter(d => d.type === 'SO' && d.status === 'draft')
-  const delayedDOs  = visibleDocs.filter(d => d.type === 'DO' && d.status === 'delayed')
-  const isSpecialTab = tab === 'partial' || tab === 'do-draft' || tab === 'so-draft' || tab === 'delayed'
-  const tabFiltered = tab === 'all'       ? visibleDocs
-    : tab === 'partial'   ? partialDOs
-    : tab === 'do-draft'  ? draftDOs
-    : tab === 'so-draft'  ? soDrafts
-    : tab === 'delayed'   ? delayedDOs
-    : visibleDocs.filter(d => d.type === tab)
-  const filtered = isStaff || isSpecialTab ? tabFiltered : tabFiltered.filter(d => (d.date || '').startsWith(selectedMonth))
-  const monthsWithData = isStaff || isSpecialTab ? [] : [...new Set(
+  const tabFiltered = tab === 'all' ? visibleDocs : visibleDocs.filter(d => d.type === tab)
+  const filtered = isStaff ? tabFiltered : tabFiltered.filter(d => (d.date || '').startsWith(selectedMonth))
+  const monthsWithData = isStaff ? [] : [...new Set(
     (tab === 'all' ? visibleDocs : visibleDocs.filter(d => d.type === tab))
       .map(d => (d.date || '').slice(0, 7)).filter(Boolean)
   )].sort()
   const isCurrentMonth = selectedMonth === liveMonth
   const soList = docs.filter(d => d.type === 'SO')
   const doList = docs.filter(d => d.type === 'DO')
-  const grList = docs.filter(d => d.type === 'GR')
 
   // ── Render ──
   return (
@@ -849,41 +691,20 @@ export default function Documents() {
       {/* Tabs — hidden for staff (they only see DO) */}
       {!isStaff && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {[
-            ['all',      'Semua',          null,                  null],
-            ['SO',       'Sales Order',    null,                  null],
-            ['DO',       'Delivery Order', null,                  null],
-            ['GR',       'Goods Receipt',  null,                  null],
-            ['Invoice',  'Invoice',        null,                  null],
-            ['delayed',  'Terlambat',      delayedDOs.length,     '#ff3b30'],
-            ['so-draft', 'SO Draft',       soDrafts.length,       '#5856d6'],
-            ['partial',  'Partial',        partialDOs.length,     '#ff3b30'],
-            ['do-draft', 'DO Draft',       draftDOs.length,       '#ff9500'],
-          ].map(([val, label, count, badgeColor]) => (
+          {[['all', 'Semua'], ...Object.entries(DOC_CFG).map(([k, v]) => [k, v.label])].map(([val, label]) => (
             <button key={val} onClick={() => setTab(val)} style={{
-              display: 'flex', alignItems: 'center', gap: 5,
               padding: '6px 14px', borderRadius: 99, border: 'none', cursor: 'pointer',
               fontSize: 13, fontWeight: tab === val ? 600 : 400, ...FF,
               background: tab === val ? '#1c1c1e' : 'white',
               color: tab === val ? 'white' : '#3c3c43',
               boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)',
-            }}>
-              {label}
-              {count != null && count > 0 && (
-                <span style={{
-                  fontSize: 10, fontWeight: 700, lineHeight: 1,
-                  padding: '2px 6px', borderRadius: 99,
-                  background: tab === val ? 'rgba(255,255,255,0.25)' : badgeColor,
-                  color: tab === val ? 'white' : 'white',
-                }}>{count}</span>
-              )}
-            </button>
+            }}>{label}</button>
           ))}
         </div>
       )}
 
-      {/* Month Navigator — hidden for staff and special tabs */}
-      {!isStaff && !isSpecialTab && (
+      {/* Month Navigator — hidden for staff */}
+      {!isStaff && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'white', borderRadius: 13, padding: '11px 16px', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)' }}>
           <button
             onClick={() => setSelectedMonth(m => shiftMonth(m, -1))}
@@ -940,12 +761,12 @@ export default function Documents() {
           {canEdit && <p style={{ color: '#c7c7cc', fontSize: 13, marginTop: 4 }}>Klik "+ Buat" untuk membuat SO, DO, GR, atau Invoice</p>}
         </div>
       ) : (
-        <div style={{ background: 'rgba(255,255,255,0.72)', backdropFilter: 'blur(24px) saturate(1.8)', WebkitBackdropFilter: 'blur(24px) saturate(1.8)', borderRadius: 14, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.88)', boxShadow: '0 2px 20px rgba(0,0,0,0.055), inset 0 1px 0 rgba(255,255,255,1)' }}>
+        <div style={{ background: 'white', borderRadius: 13, overflow: 'hidden', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)' }}>
           {filtered.map((doc, idx) => {
             const cfg = DOC_CFG[doc.type]
             const st  = STATUS_CFG[doc.status] || STATUS_CFG.draft
             return (
-              <div key={doc.id} onClick={() => { setDetail(doc); setConfirmCancel(false); setConfirmDelete(false) }} style={{
+              <div key={doc.id} onClick={() => setDetail(doc)} style={{
                 display: 'flex', alignItems: 'center', gap: 13, padding: '13px 16px', cursor: 'pointer',
                 borderBottom: idx === filtered.length - 1 ? 'none' : '0.5px solid #f0f0f0',
               }}>
@@ -953,15 +774,9 @@ export default function Documents() {
                   <cfg.Icon size={18} color={cfg.color} />
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
                     <span style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e' }}>{doc.number}</span>
                     <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: st.bg, color: st.color }}>{st.label}</span>
-                    {doc.type === 'DO' && !grByDoRef.has(doc.number) && (deliveryMap[doc.id] || []).some(r => r.is_partial) && (
-                      <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: '#fff0f0', color: '#ff3b30' }}>⚠ Partial</span>
-                    )}
-                    {doc.type === 'DO' && (deliveryMap[doc.id] || []).length > 0 && !(deliveryMap[doc.id] || []).some(r => r.weight_received == null || r.photo_received_url == null) && (
-                      <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: '#f0fdf4', color: '#34c759' }}>✓ Terkirim</span>
-                    )}
                   </div>
                   <p style={{ fontSize: 13.5, color: '#3c3c43', margin: 0 }}>{doc.clientName}</p>
                   {doc.refNumber && <p style={{ fontSize: 11.5, color: '#8e8e93', margin: '2px 0 0' }}>Ref: {doc.refNumber}</p>}
@@ -1005,19 +820,12 @@ export default function Documents() {
               <SLabel text="Informasi Dasar" />
               <Card>
                 <FieldRow label="Tanggal">
-                  <input type="date" value={form.date} onChange={e => {
-                    const date = e.target.value
-                    const patch = { date }
-                    if (createType === 'Invoice' && form.paymentTerms) {
-                      patch.dueDate = calcDueDate(date, form.paymentTerms)
-                    }
-                    setF(patch)
-                  }} style={inputR} />
+                  <input type="date" value={form.date} onChange={e => setF({ date: e.target.value })} style={inputR} />
                 </FieldRow>
                 <FieldRow label="Status" last>
                   <select value={form.status} onChange={e => setF({ status: e.target.value })} style={selectR}>
                     {createType === 'SO' && <><option value="draft">Draft</option><option value="confirmed">Dikonfirmasi</option><option value="cancelled">Batal</option></>}
-                    {createType === 'DO' && <><option value="pending">Menunggu</option><option value="draft">Draft</option><option value="dispatched">Dikirim</option><option value="delayed">Terlambat</option><option value="delivered">Terkirim</option></>}
+                    {createType === 'DO' && <><option value="pending">Menunggu</option><option value="draft">Draft</option><option value="dispatched">Dikirim</option><option value="delivered">Terkirim</option></>}
                     {createType === 'GR' && <><option value="draft">Draft</option><option value="received">Diterima</option></>}
                     {createType === 'Invoice' && <><option value="draft">Draft</option><option value="sent">Terkirim</option><option value="paid">Dibayar</option><option value="overdue">Jatuh Tempo</option></>}
                   </select>
@@ -1027,27 +835,12 @@ export default function Documents() {
               {/* Referensi dokumen */}
               {(createType === 'DO' || createType === 'GR' || createType === 'Invoice') && (
                 <>
-                  <SLabel text={createType === 'GR' ? 'Referensi DO' : createType === 'Invoice' ? 'Referensi Dokumen' : 'Referensi SO'} />
+                  <SLabel text={createType === 'GR' ? 'Referensi DO' : 'Referensi SO'} />
                   <Card>
-                    <FieldRow label={createType === 'GR' ? 'No. DO' : createType === 'Invoice' ? 'No. Dokumen' : 'No. SO'} last>
+                    <FieldRow label={createType === 'GR' ? 'No. DO' : 'No. SO'} last>
                       <select value={form.refNumber} onChange={e => fillFromRef(e.target.value)} style={selectR}>
                         <option value="">– Pilih atau ketik manual –</option>
-                        {createType === 'Invoice' && soList.length > 0 && (
-                          <optgroup label="Sales Order">
-                            {soList.map(d => <option key={d.id} value={d.number}>{d.number} — {d.clientName}</option>)}
-                          </optgroup>
-                        )}
-                        {createType === 'Invoice' && grList.length > 0 && (
-                          <optgroup label="Goods Receipt">
-                            {grList.map(d => <option key={d.id} value={d.number}>{d.number} — {d.clientName}</option>)}
-                          </optgroup>
-                        )}
-                        {createType === 'Invoice' && doList.length > 0 && (
-                          <optgroup label="Delivery Order">
-                            {doList.map(d => <option key={d.id} value={d.number}>{d.number} — {d.clientName}</option>)}
-                          </optgroup>
-                        )}
-                        {createType !== 'Invoice' && (createType === 'GR' ? doList : soList).map(d => (
+                        {(createType === 'GR' ? doList : soList).map(d => (
                           <option key={d.id} value={d.number}>{d.number} — {d.clientName}</option>
                         ))}
                       </select>
@@ -1119,19 +912,11 @@ export default function Documents() {
                 <>
                   <SLabel text="Info Pembayaran" />
                   <Card>
-                    <FieldRow label="Termin">
-                      <select value={form.paymentTerms} onChange={e => {
-                        const terms = e.target.value
-                        setF({ paymentTerms: terms, dueDate: calcDueDate(form.date, terms) })
-                      }} style={selectR}>
-                        <option value="">– Pilih –</option>
-                        <option value="Net Cash">Net Cash</option>
-                        <option value="Net 7 hari">Net 7 hari</option>
-                        <option value="Net 14 hari">Net 14 hari</option>
-                      </select>
-                    </FieldRow>
                     <FieldRow label="Jatuh Tempo">
                       <input type="date" value={form.dueDate} onChange={e => setF({ dueDate: e.target.value })} style={inputR} />
+                    </FieldRow>
+                    <FieldRow label="Termin">
+                      <input value={form.paymentTerms} onChange={e => setF({ paymentTerms: e.target.value })} placeholder="Net 14 hari" style={inputR} />
                     </FieldRow>
                     <FieldRow label="Nama Bank">
                       <input value={form.bankName} onChange={e => setF({ bankName: e.target.value })} placeholder="BCA / BRI / Mandiri" style={inputR} />
@@ -1154,9 +939,9 @@ export default function Documents() {
                   <span style={{ flex: 2, minWidth: 120, fontSize: 11, color: '#8e8e93', fontWeight: 600 }}>PRODUK</span>
                   <span style={{ width: 62, fontSize: 11, color: '#8e8e93', fontWeight: 600, textAlign: 'right' }}>QTY</span>
                   <span style={{ width: 58, fontSize: 11, color: '#8e8e93', fontWeight: 600 }}>SAT.</span>
-                  {(createType === 'SO' || createType === 'Invoice' || createType === 'DO') && <span style={{ width: 100, fontSize: 11, color: '#8e8e93', fontWeight: 600, textAlign: 'right' }}>HARGA/UNIT</span>}
+                  {(createType === 'SO' || createType === 'Invoice') && <span style={{ width: 100, fontSize: 11, color: '#8e8e93', fontWeight: 600, textAlign: 'right' }}>HARGA/UNIT</span>}
                   {createType === 'GR' && <><span style={{ width: 68, fontSize: 11, color: '#8e8e93', fontWeight: 600, textAlign: 'right' }}>TERIMA</span><span style={{ width: 72, fontSize: 11, color: '#8e8e93', fontWeight: 600 }}>KONDISI</span></>}
-                  {(createType === 'SO' || createType === 'Invoice' || createType === 'DO') && <span style={{ width: 90, fontSize: 11, color: '#8e8e93', fontWeight: 600, textAlign: 'right' }}>TOTAL</span>}
+                  {(createType === 'SO' || createType === 'Invoice') && <span style={{ width: 90, fontSize: 11, color: '#8e8e93', fontWeight: 600, textAlign: 'right' }}>TOTAL</span>}
                   <span style={{ width: 22 }} />
                 </div>
                 {form.items.map((it, idx) => (
@@ -1273,7 +1058,7 @@ export default function Documents() {
               {/* Items */}
               <div>
                 <SLabel text="Item" />
-                <div style={{ background: 'rgba(255,255,255,0.72)', backdropFilter: 'blur(24px) saturate(1.8)', WebkitBackdropFilter: 'blur(24px) saturate(1.8)', borderRadius: 14, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.88)', boxShadow: '0 2px 20px rgba(0,0,0,0.055), inset 0 1px 0 rgba(255,255,255,1)' }}>
+                <div style={{ background: 'white', borderRadius: 13, overflow: 'hidden', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)' }}>
                   {detail.items.map((it, idx) => (
                     <div key={it.id || idx} style={{ display: 'flex', alignItems: 'center', padding: '11px 16px', borderBottom: idx === detail.items.length - 1 ? 'none' : '0.5px solid #f0f0f0', gap: 10 }}>
                       <div style={{ flex: 1, minWidth: 0 }}>
@@ -1324,162 +1109,17 @@ export default function Documents() {
                   </div>
                 </div>
               )}
-              {/* Pengiriman Terkait — hanya untuk DO */}
-              {detail.type === 'DO' && (() => {
-                const deliveries = (deliveryMap[detail.id] || []).slice().sort((a, b) => new Date(a.delivery_date) - new Date(b.delivery_date))
-                if (deliveries.length === 0) return null
-                const allComplete = deliveries.every(r => r.weight_received != null && r.photo_received_url != null)
-                const hasPartial  = deliveries.some(r => r.is_partial)
-                const grExists    = grByDoRef.has(detail.number)
-                return (
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 7 }}>
-                      <SLabel text={`Pengiriman Terkait (${deliveries.length})`} />
-                      {(allComplete || grExists)
-                        ? <span style={{ fontSize: 11, fontWeight: 700, color: '#34c759', background: '#f0fdf4', padding: '2px 8px', borderRadius: 99 }}>✓ Semua Selesai</span>
-                        : hasPartial
-                          ? <span style={{ fontSize: 11, fontWeight: 700, color: '#ff3b30', background: '#fff0f0', padding: '2px 8px', borderRadius: 99 }}>⚠ Ada Partial</span>
-                          : <span style={{ fontSize: 11, fontWeight: 600, color: '#ff9500', background: '#fff8e1', padding: '2px 8px', borderRadius: 99 }}>Dalam Proses</span>
-                      }
-                    </div>
-                    <div style={{ background: 'rgba(255,255,255,0.72)', backdropFilter: 'blur(24px) saturate(1.8)', WebkitBackdropFilter: 'blur(24px) saturate(1.8)', borderRadius: 14, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.88)', boxShadow: '0 2px 20px rgba(0,0,0,0.055), inset 0 1px 0 rgba(255,255,255,1)' }}>
-                      {deliveries.map((r, idx) => {
-                        const inTransit = r.weight_received == null && r.photo_received_url == null
-                        const diff = r.weight_sent != null && r.weight_received != null ? r.weight_received - r.weight_sent : null
-                        return (
-                          <div key={r.id} style={{ padding: '12px 16px', borderBottom: idx < deliveries.length - 1 ? '0.5px solid #f0f0f0' : 'none' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                                <span style={{
-                                  fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99,
-                                  background: inTransit ? '#fff3e0' : '#f0fdf4',
-                                  color: inTransit ? '#e65100' : '#34c759',
-                                }}>
-                                  {inTransit ? 'Dalam Perjalanan' : 'Selesai'}
-                                </span>
-                                {r.is_partial && !grExists && (
-                                  <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: '#fff0f0', color: '#ff3b30' }}>⚠ Partial</span>
-                                )}
-                              </div>
-                              <p style={{ fontSize: 12, color: '#8e8e93', margin: 0 }}>{fmtDate(r.delivery_date)}</p>
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                              <p style={{ fontSize: 13.5, color: '#3c3c43', margin: 0 }}>
-                                Kirim <strong>{r.weight_sent ?? '–'} kg</strong>
-                                {!inTransit && <> → Terima <strong>{r.weight_received ?? '–'} kg</strong></>}
-                              </p>
-                              {diff !== null && (
-                                <span style={{
-                                  fontSize: 11.5, fontWeight: 600, padding: '1px 6px', borderRadius: 6,
-                                  background: diff < 0 ? '#fff0f0' : '#f0fff4',
-                                  color: diff < 0 ? '#ff3b30' : '#34c759',
-                                }}>
-                                  {diff > 0 ? '+' : ''}{diff.toFixed(1)} kg
-                                </span>
-                              )}
-                            </div>
-                            {r.is_partial && !grExists && r.partial_notes && (
-                              <p style={{ fontSize: 12, color: '#ff3b30', margin: '4px 0 0', lineHeight: 1.4 }}>Sisa: {r.partial_notes}</p>
-                            )}
-                            <p style={{ fontSize: 12, color: '#8e8e93', margin: '4px 0 0' }}>oleh {r.created_by_name}</p>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )
-              })()}
 
-              {/* Edit + Cancel buttons */}
-              {canEdit && ['SO', 'DO', 'GR', 'Invoice'].includes(detail.type) && !confirmCancel && (
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <button
-                    onClick={() => openEdit(detail)}
-                    style={{ flex: 1, padding: '14px', background: '#1c1c1e', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-                  >
-                    {detail.type === 'DO' && detail.status === 'pending' ? 'Tugaskan Driver & Kirim'
-                      : detail.type === 'DO' && detail.status === 'dispatched' ? 'Ganti Driver'
-                      : detail.status === 'draft' ? 'Edit / Konfirmasi'
-                      : 'Edit'}
-                  </button>
-                  {detail.status !== 'cancelled' && (
-                    <button
-                      onClick={() => setConfirmCancel(true)}
-                      style={{ padding: '14px 18px', background: '#fff0f0', border: '0.5px solid rgba(255,59,48,0.2)', borderRadius: 13, color: '#ff3b30', fontSize: 14, fontWeight: 600, cursor: 'pointer', ...FF, whiteSpace: 'nowrap' }}
-                    >
-                      Batalkan
-                    </button>
-                  )}
-                </div>
-              )}
-              {canEdit && ['SO', 'DO', 'GR', 'Invoice'].includes(detail.type) && confirmCancel && (
-                <div style={{ background: '#fff0f0', borderRadius: 13, padding: '16px', border: '0.5px solid rgba(255,59,48,0.2)' }}>
-                  <p style={{ fontSize: 14, fontWeight: 600, color: '#ff3b30', margin: '0 0 12px' }}>
-                    Yakin batalkan {detail.number}?
-                  </p>
-                  <div style={{ display: 'flex', gap: 10 }}>
-                    <button
-                      onClick={async () => { await cancelDoc(detail); setConfirmCancel(false) }}
-                      style={{ flex: 1, padding: '12px', background: '#ff3b30', border: 'none', borderRadius: 10, color: 'white', fontSize: 14, fontWeight: 700, cursor: 'pointer', ...FF }}
-                    >
-                      Ya, Batalkan
-                    </button>
-                    <button
-                      onClick={() => setConfirmCancel(false)}
-                      style={{ flex: 1, padding: '12px', background: '#e5e5ea', border: 'none', borderRadius: 10, color: '#3c3c43', fontSize: 14, fontWeight: 600, cursor: 'pointer', ...FF }}
-                    >
-                      Tidak
-                    </button>
-                  </div>
-                </div>
-              )}
-              {/* Hapus dokumen — SO/DO/GR, admin/owner only */}
-              {canEdit && ['SO', 'DO', 'GR'].includes(detail.type) && !confirmCancel && !confirmDelete && (
+              {/* Action Buttons */}
+              {canEdit && (detail.status === 'draft' || detail.status === 'pending' || (detail.type === 'DO' && detail.status === 'dispatched')) && (
                 <button
-                  onClick={() => setConfirmDelete(true)}
-                  style={{ width: '100%', padding: '13px', background: 'transparent', border: '0.5px solid rgba(255,59,48,0.25)', borderRadius: 13, color: '#ff3b30', fontSize: 14, fontWeight: 600, cursor: 'pointer', ...FF }}
+                  onClick={() => openEdit(detail)}
+                  style={{ width: '100%', padding: '15px', background: '#1c1c1e', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                 >
-                  Hapus {detail.type}
+                  {detail.type === 'DO' && detail.status === 'dispatched' ? 'Ganti Driver' : detail.status === 'pending' ? 'Tugaskan Driver & Kirim' : 'Edit / Konfirmasi'}
                 </button>
               )}
-              {canEdit && ['SO', 'DO', 'GR'].includes(detail.type) && confirmDelete && (
-                <div style={{ background: '#fff0f0', borderRadius: 13, padding: '16px', border: '0.5px solid rgba(255,59,48,0.2)' }}>
-                  <p style={{ fontSize: 14, fontWeight: 600, color: '#ff3b30', margin: '0 0 4px' }}>Hapus {detail.number}?</p>
-                  <p style={{ fontSize: 12.5, color: '#8e8e93', margin: '0 0 14px', lineHeight: 1.5 }}>Data ini akan dihapus permanen dan tidak bisa dikembalikan.</p>
-                  <div style={{ display: 'flex', gap: 10 }}>
-                    <button
-                      onClick={() => deleteDoc(detail)}
-                      style={{ flex: 1, padding: '12px', background: '#ff3b30', border: 'none', borderRadius: 10, color: 'white', fontSize: 14, fontWeight: 700, cursor: 'pointer', ...FF }}
-                    >
-                      Ya, Hapus
-                    </button>
-                    <button
-                      onClick={() => setConfirmDelete(false)}
-                      style={{ flex: 1, padding: '12px', background: '#e5e5ea', border: 'none', borderRadius: 10, color: '#3c3c43', fontSize: 14, fontWeight: 600, cursor: 'pointer', ...FF }}
-                    >
-                      Batal
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {canEdit && detail.type === 'DO' && detail.status === 'dispatched' && (
-                <button
-                  onClick={() => setDocStatus(detail, 'delayed')}
-                  style={{ width: '100%', padding: '13px', background: '#fff0f0', border: '0.5px solid rgba(255,59,48,0.2)', borderRadius: 13, color: '#ff3b30', fontSize: 14, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-                >
-                  Tandai Terlambat
-                </button>
-              )}
-              {canEdit && detail.type === 'DO' && detail.status === 'delayed' && (
-                <button
-                  onClick={() => setDocStatus(detail, 'delivered')}
-                  style={{ width: '100%', padding: '13px', background: '#f0fdf4', border: '0.5px solid rgba(52,199,89,0.2)', borderRadius: 13, color: '#34c759', fontSize: 14, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-                >
-                  Tandai Terkirim
-                </button>
-              )}
-              {isStaff && detail.type === 'DO' && (detail.status === 'dispatched' || detail.status === 'delayed') && (
+              {isStaff && detail.type === 'DO' && detail.status === 'dispatched' && (
                 <button
                   onClick={() => { navigate('/dashboard/deliveries', { state: { doRef: detail.number, doId: detail.id, clientName: detail.clientName, items: detail.items, driverName: detail.driverName } }); setDetail(null) }}
                   style={{ width: '100%', padding: '15px', background: '#ff9500', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
@@ -1496,32 +1136,12 @@ export default function Documents() {
                 </button>
               )}
               {canEdit && detail.type === 'DO' && detail.status === 'delivered' && (
-                grByDoRef.has(detail.number) ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ padding: '13px 14px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 13, display: 'flex', alignItems: 'center', gap: 8, color: '#15803d', fontSize: 13.5, fontWeight: 600, ...FF }}>
-                      <PackageCheck size={16} /> DO ini sudah di-GR
-                    </div>
-                    {(() => {
-                      const grDoc = docs.find(d => d.type === 'GR' && d.refNumber === detail.number)
-                      if (!grDoc) return null
-                      return (
-                        <button
-                          onClick={() => openEdit(grDoc)}
-                          style={{ width: '100%', padding: '13px', background: 'white', border: '1px solid #e5e5ea', borderRadius: 13, color: '#1c1c1e', fontSize: 14, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-                        >
-                          <PackageCheck size={16} color="#34c759" /> Edit GR ({grDoc.number}) jika ada kesalahan
-                        </button>
-                      )
-                    })()}
-                  </div>
-                ) : (
-                  <button
-                    onClick={() => openCreateFrom('GR', detail)}
-                    style={{ width: '100%', padding: '15px', background: '#34c759', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-                  >
-                    <PackageCheck size={16} /> Buat Goods Receipt
-                  </button>
-                )
+                <button
+                  onClick={() => openCreateFrom('GR', detail)}
+                  style={{ width: '100%', padding: '15px', background: '#34c759', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                >
+                  <PackageCheck size={16} /> Buat Goods Receipt
+                </button>
               )}
               {canEdit && detail.type === 'GR' && detail.status === 'received' && (
                 <button
