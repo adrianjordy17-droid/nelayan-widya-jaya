@@ -52,6 +52,10 @@ function fmtDate(s) {
   if (!s) return '–'
   return new Date(s + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
 }
+function fmtDateHeader(s) {
+  if (!s || s === 'Tanpa tanggal') return 'Tanpa tanggal'
+  return new Date(s + 'T12:00:00').toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+}
 function todayStr() { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}` }
 function newId()    { return crypto.randomUUID() }
 function blankItem(withPrice) {
@@ -658,6 +662,15 @@ export default function Documents() {
   const soList = docs.filter(d => d.type === 'SO')
   const doList = docs.filter(d => d.type === 'DO')
 
+  // Kelompokkan dokumen per tanggal (dalam bulan terpilih), terbaru dulu
+  const docDateGroups = Object.entries(
+    filtered.reduce((acc, d) => {
+      const key = d.date || 'Tanpa tanggal'
+      ;(acc[key] = acc[key] || []).push(d)
+      return acc
+    }, {})
+  ).sort((a, b) => b[0].localeCompare(a[0]))
+
   // ── Render ──
   return (
     <div style={{ maxWidth: 720, ...FF, display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -776,35 +789,46 @@ export default function Documents() {
           {canEdit && <p style={{ color: '#c7c7cc', fontSize: 13, marginTop: 4 }}>Klik "+ Buat" untuk membuat SO, DO, GR, atau Invoice</p>}
         </div>
       ) : (
-        <div style={{ background: 'white', borderRadius: 13, overflow: 'hidden', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)' }}>
-          {filtered.map((doc, idx) => {
-            const cfg = DOC_CFG[doc.type]
-            const st  = STATUS_CFG[doc.status] || STATUS_CFG.draft
-            return (
-              <div key={doc.id} onClick={() => setDetail(doc)} style={{
-                display: 'flex', alignItems: 'center', gap: 13, padding: '13px 16px', cursor: 'pointer',
-                borderBottom: idx === filtered.length - 1 ? 'none' : '0.5px solid #f0f0f0',
-              }}>
-                <div style={{ width: 40, height: 40, borderRadius: 10, background: cfg.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <cfg.Icon size={18} color={cfg.color} />
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
-                    <span style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e' }}>{doc.number}</span>
-                    <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: st.bg, color: st.color }}>{st.label}</span>
-                  </div>
-                  <p style={{ fontSize: 13.5, color: '#3c3c43', margin: 0 }}>{doc.clientName}</p>
-                  {doc.refNumber && <p style={{ fontSize: 11.5, color: '#8e8e93', margin: '2px 0 0' }}>Ref: {doc.refNumber}</p>}
-                </div>
-                <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                  <p style={{ fontSize: 13, fontWeight: 600, color: '#1c1c1e', margin: 0 }}>
-                    {doc.total ? fmtRp(doc.total) : ''}
-                  </p>
-                  <p style={{ fontSize: 12, color: '#8e8e93', margin: '2px 0 0' }}>{fmtDate(doc.date)}</p>
-                </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {docDateGroups.map(([date, list]) => (
+            <div key={date}>
+              {/* Header tanggal */}
+              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', padding: '0 6px 8px' }}>
+                <p style={{ fontSize: 13, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>{fmtDateHeader(date)}</p>
+                <p style={{ fontSize: 12, color: '#8e8e93', margin: 0 }}>{list.length} dokumen</p>
               </div>
-            )
-          })}
+              <div style={{ background: 'white', borderRadius: 13, overflow: 'hidden', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)' }}>
+                {list.map((doc, idx) => {
+                  const cfg = DOC_CFG[doc.type]
+                  const st  = STATUS_CFG[doc.status] || STATUS_CFG.draft
+                  return (
+                    <div key={doc.id} onClick={() => setDetail(doc)} style={{
+                      display: 'flex', alignItems: 'center', gap: 13, padding: '13px 16px', cursor: 'pointer',
+                      borderBottom: idx === list.length - 1 ? 'none' : '0.5px solid #f0f0f0',
+                    }}>
+                      <div style={{ width: 40, height: 40, borderRadius: 10, background: cfg.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <cfg.Icon size={18} color={cfg.color} />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
+                          <span style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e' }}>{doc.number}</span>
+                          <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: st.bg, color: st.color }}>{st.label}</span>
+                        </div>
+                        <p style={{ fontSize: 13.5, color: '#3c3c43', margin: 0 }}>{doc.clientName}</p>
+                        {doc.refNumber && <p style={{ fontSize: 11.5, color: '#8e8e93', margin: '2px 0 0' }}>Ref: {doc.refNumber}</p>}
+                      </div>
+                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                        <p style={{ fontSize: 13, fontWeight: 600, color: '#1c1c1e', margin: 0 }}>
+                          {doc.total ? fmtRp(doc.total) : ''}
+                        </p>
+                        <p style={{ fontSize: 12, color: '#8e8e93', margin: '2px 0 0' }}>{fmtDate(doc.date)}</p>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
