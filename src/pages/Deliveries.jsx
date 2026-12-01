@@ -23,12 +23,11 @@ function itemsSummary(items) {
   return items.map(it => `${it.qty ?? ''} ${it.unit || ''} ${it.name || ''}`.trim()).join(', ')
 }
 
-function dbToDo(r) {
+function dbToSo(r) {
   return {
     id: r.id, number: r.number, date: r.date, status: r.status,
     clientName: r.client_name, clientAddress: r.client_address || '',
-    items: r.items || [], refNumber: r.ref_number || '',
-    driverName: r.driver_name || '',
+    items: r.items || [],
   }
 }
 function mapReport(r) {
@@ -40,25 +39,25 @@ function mapReport(r) {
     photoReceivedUrl: r.photo_received_url,
     notes: r.notes,
     createdByName: r.created_by_name,
-    doId: r.do_id || null,
-    doRef: r.do_ref || '',
+    soId: r.do_id || null,
+    soRef: r.do_ref || '',
   }
 }
 
 export default function Deliveries() {
   const { user, profile } = useAuth()
-  const [dos, setDos] = useState([])
+  const [sos, setSos] = useState([])
   const [reports, setReports] = useState([])
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10))
-  const [active, setActive] = useState(null)   // DO sedang diisi
+  const [active, setActive] = useState(null)   // SO sedang diisi
   const [form, setForm] = useState({ weightReceived: '', photoFile: null, photoPreview: null, notes: '' })
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const photoRef = useRef(null)
 
   useEffect(() => {
-    supabase.from('documents').select('*').eq('type', 'DO').order('created_at', { ascending: false })
-      .then(({ data }) => { if (data) setDos(data.map(dbToDo)) })
+    supabase.from('documents').select('*').eq('type', 'SO').order('created_at', { ascending: false })
+      .then(({ data }) => { if (data) setSos(data.map(dbToSo)) })
     supabase.from('delivery_reports').select('*').order('created_at', { ascending: false })
       .then(({ data }) => { if (data) setReports(data.map(mapReport)) })
   }, [])
@@ -75,11 +74,11 @@ export default function Deliveries() {
   const todayStr = new Date().toISOString().slice(0, 10)
   const isToday  = selectedDate === todayStr
 
-  // DO hari terpilih
-  const dayDOs = dos.filter(d => (d.date || '') === selectedDate)
-  // Laporan terima per DO
-  const reportByDo = {}
-  reports.forEach(r => { if (r.doId) reportByDo[r.doId] = r })
+  // SO hari terpilih (semua kecuali batal) — langsung masuk otomatis
+  const daySOs = sos.filter(d => (d.date || '') === selectedDate && d.status !== 'cancelled')
+  // Laporan terima per SO
+  const reportBySo = {}
+  reports.forEach(r => { if (r.soId) reportBySo[r.soId] = r })
 
   function handlePhoto(e) {
     const file = e.target.files?.[0]
@@ -88,8 +87,8 @@ export default function Deliveries() {
     e.target.value = ''
   }
 
-  function openDO(doc) {
-    const existing = reportByDo[doc.id]
+  function openSO(doc) {
+    const existing = reportBySo[doc.id]
     setForm({
       weightReceived: existing?.weightReceived != null ? String(existing.weightReceived) : '',
       photoFile: null,
@@ -112,7 +111,7 @@ export default function Deliveries() {
     if (!active) return
     setSaving(true)
     try {
-      const existing = reportByDo[active.id]
+      const existing = reportBySo[active.id]
       const id = existing?.id || crypto.randomUUID()
 
       let photoUrl = existing?.photoReceivedUrl || null
@@ -129,7 +128,7 @@ export default function Deliveries() {
         notes: form.notes.trim() || null,
         created_by: user?.id,
         created_by_name: profile?.name || '',
-        do_id: active.id,
+        do_id: active.id,          // menyimpan ID Sales Order sumber
         do_ref: active.number || null,
       }
 
@@ -143,15 +142,11 @@ export default function Deliveries() {
         await supabase.from('delivery_reports').insert(row)
       }
 
-      // Tandai DO sebagai terkirim/diterima
-      await supabase.from('documents').update({ status: 'delivered' }).eq('id', active.id)
-
       const mapped = mapReport(row)
       setReports(prev => {
         const others = prev.filter(r => r.id !== id)
         return [mapped, ...others]
       })
-      setDos(prev => prev.map(d => d.id === active.id ? { ...d, status: 'delivered' } : d))
 
       setSaved(true)
       setTimeout(() => { setSaved(false); setActive(null) }, 900)
@@ -160,7 +155,7 @@ export default function Deliveries() {
     }
   }
 
-  const doneCount = dayDOs.filter(d => reportByDo[d.id]?.weightReceived != null).length
+  const doneCount = daySOs.filter(d => reportBySo[d.id]?.weightReceived != null).length
 
   return (
     <div style={{ maxWidth: 600, ...FF, display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -169,7 +164,7 @@ export default function Deliveries() {
       <div>
         <h2 style={{ fontSize: 22, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>Laporan Terima Barang</h2>
         <p style={{ fontSize: 13, color: '#8e8e93', margin: '4px 0 0' }}>
-          Order yang dikirim hari itu muncul otomatis. Klik vendor untuk isi berat diterima & foto timbangan.
+          Order (SO) hari itu muncul otomatis. Klik vendor untuk isi berat diterima & foto timbangan.
         </p>
       </div>
 
@@ -196,47 +191,47 @@ export default function Deliveries() {
       </div>
 
       {/* Ringkasan */}
-      {dayDOs.length > 0 && (
+      {daySOs.length > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', background: 'white', borderRadius: 13, boxShadow: '0 1px 1px rgba(0,0,0,0.04), 0 0 0 0.5px rgba(0,0,0,0.07)' }}>
-          <div style={{ width: 38, height: 38, borderRadius: 10, flexShrink: 0, background: doneCount === dayDOs.length ? '#f0fdf4' : '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <CheckCircle2 size={18} color={doneCount === dayDOs.length ? '#34c759' : '#007aff'} />
+          <div style={{ width: 38, height: 38, borderRadius: 10, flexShrink: 0, background: doneCount === daySOs.length ? '#f0fdf4' : '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <CheckCircle2 size={18} color={doneCount === daySOs.length ? '#34c759' : '#007aff'} />
           </div>
           <div style={{ flex: 1 }}>
-            <p style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>{doneCount}/{dayDOs.length} vendor sudah diterima</p>
+            <p style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>{doneCount}/{daySOs.length} vendor sudah diterima</p>
             <p style={{ fontSize: 12, color: '#8e8e93', margin: '2px 0 0' }}>
-              {doneCount === dayDOs.length ? 'Semua order hari ini selesai' : `${dayDOs.length - doneCount} vendor belum diisi`}
+              {doneCount === daySOs.length ? 'Semua order hari ini selesai' : `${daySOs.length - doneCount} vendor belum diisi`}
             </p>
           </div>
         </div>
       )}
 
-      {/* List DO hari itu */}
-      {dayDOs.length === 0 ? (
+      {/* List SO hari itu */}
+      {daySOs.length === 0 ? (
         <div style={{
           background: 'white', borderRadius: 13,
           boxShadow: '0 1px 1px rgba(0,0,0,0.04), 0 0 0 0.5px rgba(0,0,0,0.07)',
           padding: '48px 24px', textAlign: 'center',
         }}>
           <Truck size={36} color="#c7c7cc" style={{ margin: '0 auto 12px', display: 'block' }} />
-          <p style={{ color: '#8e8e93', fontSize: 15, margin: 0 }}>Belum ada order (DO) di tanggal ini</p>
-          <p style={{ color: '#c7c7cc', fontSize: 13, marginTop: 4 }}>DO muncul otomatis begitu Sales Order dikonfirmasi</p>
+          <p style={{ color: '#8e8e93', fontSize: 15, margin: 0 }}>Belum ada order (SO) di tanggal ini</p>
+          <p style={{ color: '#c7c7cc', fontSize: 13, marginTop: 4 }}>Order muncul otomatis begitu Sales Order dibuat</p>
         </div>
       ) : (
         <div style={{
           background: 'white', borderRadius: 13, overflow: 'hidden',
           boxShadow: '0 1px 1px rgba(0,0,0,0.04), 0 0 0 0.5px rgba(0,0,0,0.07)',
         }}>
-          {dayDOs.map((d, idx) => {
-            const rep = reportByDo[d.id]
+          {daySOs.map((d, idx) => {
+            const rep = reportBySo[d.id]
             const received = rep?.weightReceived != null
             return (
               <div
                 key={d.id}
-                onClick={() => openDO(d)}
+                onClick={() => openSO(d)}
                 style={{
                   display: 'flex', alignItems: 'center', gap: 14,
                   padding: '14px 16px', cursor: 'pointer',
-                  borderBottom: idx === dayDOs.length - 1 ? 'none' : '0.5px solid #f0f0f0',
+                  borderBottom: idx === daySOs.length - 1 ? 'none' : '0.5px solid #f0f0f0',
                 }}
               >
                 <div style={{
@@ -315,7 +310,7 @@ export default function Deliveries() {
 
             <div style={{ padding: '20px 16px', display: 'flex', flexDirection: 'column', gap: 24 }}>
 
-              {/* Info Vendor + DO */}
+              {/* Info Vendor + SO */}
               <div style={{ background: 'white', borderRadius: 13, padding: '14px 16px', boxShadow: '0 1px 1px rgba(0,0,0,0.04), 0 0 0 0.5px rgba(0,0,0,0.07)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <div style={{ width: 40, height: 40, borderRadius: 10, flexShrink: 0, background: '#fff8e1', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
