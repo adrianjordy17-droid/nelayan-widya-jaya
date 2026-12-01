@@ -11,9 +11,9 @@ function fmtRp(n) { if (n == null) return 'Rp 0'; return 'Rp ' + Math.round(n).t
 function fmtRpShort(n) { const a=Math.abs(n||0); if(a>=1e9) return `${n<0?'-':''}Rp ${(a/1e9).toFixed(1)}M`; if(a>=1e6) return `${n<0?'-':''}Rp ${(a/1e6).toFixed(1)}jt`; if(a>=1e3) return `${n<0?'-':''}Rp ${(a/1e3).toFixed(0)}rb`; return `${n<0?'-':''}Rp ${Math.round(a).toLocaleString('id-ID')}` }
 
 const DED_TYPES = [
-  { key: 'kasbon',   label: 'Kasbon',   color: '#FF9500' },
-  { key: 'pinjaman', label: 'Pinjaman', color: '#5856D6' },
-  { key: 'denda',    label: 'Denda',    color: '#FF3B30' },
+  { key: 'kasbon',   label: 'Kasbon',      color: '#FF9500' },
+  { key: 'pinjaman', label: 'SP Pinjaman', color: '#5856D6' },
+  { key: 'denda',    label: 'SP Denda',    color: '#FF3B30' },
 ]
 const typeLabel = k => (DED_TYPES.find(t => t.key === k) || { label: k }).label
 const typeColor = k => (DED_TYPES.find(t => t.key === k) || { color: '#8e8e93' }).color
