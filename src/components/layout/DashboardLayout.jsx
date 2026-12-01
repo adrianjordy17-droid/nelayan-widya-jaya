@@ -4,7 +4,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import {
   LayoutDashboard, ShoppingBag, Users, Package,
   BarChart2, CalendarCheck, Settings2,
-  Bell, LogOut, Waves, ChevronRight, Truck, FileText, ClipboardList, Menu, Tag, Briefcase,
+  Bell, LogOut, Waves, ChevronRight, Truck, FileText, ClipboardList, Menu, Tag, Briefcase, Wallet,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useSoNotifier } from '../../hooks/useSoNotifier'
@@ -18,6 +18,7 @@ const NAV_ITEMS = [
   { path: '/dashboard/clients',     label: 'Klien',          icon: Users,           feature: 'clients' },
   { path: '/dashboard/stock',       label: 'Stok',           icon: Package,         feature: 'stock' },
   { path: '/dashboard/reports',     label: 'Laporan',        icon: BarChart2,       feature: 'reports' },
+  { path: '/dashboard/profit',      label: 'Laba & Margin',  icon: Wallet,          feature: 'profit' },
   { path: '/dashboard/attendance',  label: 'Absensi',        icon: CalendarCheck,   feature: 'attendance' },
   { path: '/dashboard/employees',   label: 'Karyawan',       icon: Briefcase,       feature: 'settings' },
   { path: '/dashboard/products',    label: 'Produk & Harga', icon: Tag,             feature: 'products' },
@@ -35,6 +36,7 @@ const PAGE_TITLE = {
   '/dashboard/clients':     'Data Klien',
   '/dashboard/stock':       'Manajemen Stok',
   '/dashboard/reports':     'Laporan & Analitik',
+  '/dashboard/profit':      'Laporan Laba & Margin',
   '/dashboard/attendance':  'Absensi Karyawan',
   '/dashboard/employees':   'Karyawan',
   '/dashboard/products':    'Produk & Daftar Harga',
