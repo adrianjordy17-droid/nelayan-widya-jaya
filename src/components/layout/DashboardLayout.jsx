@@ -7,6 +7,7 @@ import {
   Bell, LogOut, Waves, ChevronRight, Truck, FileText, ClipboardList, Menu, Tag, Briefcase,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
+import { useSoNotifier } from '../../hooks/useSoNotifier'
 import { generateDailyReport, sendToWhatsApp } from '../../lib/whatsapp'
 
 const NAV_ITEMS = [
@@ -180,6 +181,9 @@ export default function DashboardLayout() {
   const initials   = (profile?.name || 'U').slice(0, 2).toUpperCase()
   const roleColor  = ROLE_COLOR[profile?.role] || '#0a84ff'
   const pageTitle  = PAGE_TITLE[location.pathname] || 'Dashboard'
+
+  // Bunyi + notifikasi HP saat ada SO baru masuk (admin & owner)
+  useSoNotifier(hasPermission('orders'))
 
   const [notifOpen, setNotifOpen]         = useState(false)
   const [notifications, setNotifications] = useState([])
