@@ -28,6 +28,13 @@ body {
 .ocean-scrollbar::-webkit-scrollbar-track { background: #e0f2fe; }
 .ocean-scrollbar::-webkit-scrollbar-thumb { background: #0ea5e9; border-radius: 3px; }
 
+/* ── iOS-style thin translucent scrollbars (global) ── */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(120,120,128,0.30); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: rgba(120,120,128,0.50); background-clip: content-box; }
+* { scrollbar-width: thin; scrollbar-color: rgba(120,120,128,0.30) transparent; }
+
 /* ── Login animations ── */
 @keyframes twinkle {
   0%, 100% { opacity: 0.2; transform: scale(1); }
