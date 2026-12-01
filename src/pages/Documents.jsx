@@ -399,6 +399,7 @@ export default function Documents() {
   const [selectedMonth, setSelectedMonth] = useState(currentYM)
   const [liveMonth, setLiveMonth]         = useState(currentYM)
   const [showMonthPicker, setShowMonthPicker] = useState(false)
+  const [selectedDay, setSelectedDay] = useState('')   // '' = seluruh bulan; 'YYYY-MM-DD' = satu tanggal
 
   const navigate = useNavigate()
   const createType = form?.type || null
@@ -653,7 +654,11 @@ export default function Documents() {
     ? docs.filter(d => d.type === 'DO' && d.status === 'dispatched' && d.driverName?.toLowerCase() === myName)
     : docs.filter(d => !(d.type === 'SO' && d.status === 'confirmed'))
   const tabFiltered = tab === 'all' ? visibleDocs : visibleDocs.filter(d => d.type === tab)
-  const filtered = isStaff ? tabFiltered : tabFiltered.filter(d => (d.date || '').startsWith(selectedMonth))
+  const filtered = isStaff
+    ? tabFiltered
+    : tabFiltered.filter(d => selectedDay
+        ? (d.date || '') === selectedDay
+        : (d.date || '').startsWith(selectedMonth))
   const monthsWithData = isStaff ? [] : [...new Set(
     (tab === 'all' ? visibleDocs : visibleDocs.filter(d => d.type === tab))
       .map(d => (d.date || '').slice(0, 7)).filter(Boolean)
@@ -777,6 +782,35 @@ export default function Documents() {
             style={{ background: 'none', border: 'none', cursor: isCurrentMonth ? 'default' : 'pointer', color: isCurrentMonth ? '#c7c7cc' : '#8e8e93', padding: 4, display: 'flex', alignItems: 'center' }}
           >
             <ChevronRight size={18} />
+          </button>
+        </div>
+      )}
+
+      {/* Pilih Tanggal — hidden for staff */}
+      {!isStaff && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'white', borderRadius: 13, padding: '10px 16px', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)' }}>
+          <Calendar size={15} color="#007aff" />
+          <span style={{ fontSize: 13.5, color: '#1c1c1e', fontWeight: 500 }}>Tanggal</span>
+          <input
+            type="date"
+            value={selectedDay}
+            onChange={e => {
+              const v = e.target.value
+              setSelectedDay(v)
+              if (v) setSelectedMonth(v.slice(0, 7))
+            }}
+            style={{ flex: 1, border: '1px solid #e5e5ea', borderRadius: 8, padding: '7px 10px', fontSize: 13.5, color: '#1c1c1e', ...FF }}
+          />
+          <button
+            onClick={() => setSelectedDay('')}
+            style={{
+              padding: '7px 12px', borderRadius: 8, border: 'none', cursor: 'pointer', ...FF,
+              fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap',
+              background: selectedDay ? '#eff6ff' : '#f2f2f7',
+              color: selectedDay ? '#007aff' : '#8e8e93',
+            }}
+          >
+            {selectedDay ? 'Semua tgl' : 'Sebulan'}
           </button>
         </div>
       )}
