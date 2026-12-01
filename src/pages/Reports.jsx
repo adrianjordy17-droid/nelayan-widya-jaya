@@ -201,6 +201,74 @@ function Finding({ sev, text }) {
   )
 }
 
+function monthsDiff(a, b) { const [ay,am]=a.split('-').map(Number); const [by,bm]=b.split('-').map(Number); return (by-ay)*12 + (bm-am) }
+
+function auditClients(docs) {
+  const today = new Date()
+  const curYM = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}`
+  const byClient = {}
+  let grandTotal = 0
+  ;(docs || []).forEach(d => {
+    if (d.status === 'cancelled') return
+    const name = (d.client_name || '').trim() || 'Tanpa Nama'
+    const ym = (d.date || '').slice(0, 7)
+    const val = docTotal(d)
+    if (!byClient[name]) byClient[name] = { name, total: 0, count: 0, months: {}, lastYM: '' }
+    const c = byClient[name]
+    c.total += val; c.count += 1
+    if (ym) { c.months[ym] = (c.months[ym] || 0) + val; if (ym > c.lastYM) c.lastYM = ym }
+    grandTotal += val
+  })
+  const recentYMs = [0,1,2].map(i => shiftYM(curYM, -i))
+  const priorYMs = [3,4,5].map(i => shiftYM(curYM, -i))
+  const list = Object.values(byClient).map(c => {
+    const recent = recentYMs.reduce((a, ym) => a + (c.months[ym] || 0), 0)
+    const prior = priorYMs.reduce((a, ym) => a + (c.months[ym] || 0), 0)
+    const trendPct = prior > 0 ? (recent - prior) / prior * 100 : (recent > 0 ? 100 : 0)
+    const gap = c.lastYM ? monthsDiff(c.lastYM, curYM) : 99
+    const share = grandTotal ? c.total / grandTotal * 100 : 0
+    return { ...c, recent, prior, trendPct, gap, share }
+  }).sort((a, b) => b.total - a.total)
+  return { list, grandTotal }
+}
+
+function clientFindings(ca) {
+  const f = []
+  const list = ca.list
+  if (!list.length) return f
+  const top = list[0]
+  f.push(['info', `Klien terbesar: ${top.name} — ${formatRpFull(top.total)} (${top.share.toFixed(0)}% dari total 12 bln).`])
+  if (top.share > 40) f.push(['perhati', `Omset bertumpu pada ${top.name} (${top.share.toFixed(0)}%). Risiko kalau klien ini berkurang — perlu tambah klien lain.`])
+  const growers = list.filter(c => c.prior > 0 && c.trendPct > 25).sort((a, b) => b.trendPct - a.trendPct)
+  if (growers.length) f.push(['baik', `Naik: ${growers.slice(0,3).map(c => `${c.name} (+${c.trendPct.toFixed(0)}%)`).join(', ')} — 3 bln terakhir vs 3 bln sebelumnya.`])
+  const decliners = list.filter(c => c.prior > 0 && c.trendPct < -25).sort((a, b) => a.trendPct - b.trendPct)
+  if (decliners.length) f.push(['kritis', `Turun: ${decliners.slice(0,3).map(c => `${c.name} (${c.trendPct.toFixed(0)}%)`).join(', ')} — segera follow up.`])
+  const quiet = list.filter(c => c.gap >= 2 && c.gap < 90 && c.total > 0).sort((a, b) => b.total - a.total)
+  if (quiet.length) f.push(['perhati', `Pasif (≥2 bln tanpa order): ${quiet.slice(0,4).map(c => c.name).join(', ')}. Hubungi untuk re-order.`])
+  return f
+}
+
+function ClientRow({ c, max, last }) {
+  const chip = c.prior > 0
+    ? { t: `${c.trendPct >= 0 ? '+' : ''}${c.trendPct.toFixed(0)}%`, col: c.trendPct >= 0 ? '#34C759' : '#FF3B30', bg: c.trendPct >= 0 ? '#eafaf0' : '#feecec' }
+    : (c.gap >= 2 ? { t: 'pasif', col: '#FF9500', bg: '#fff4e5' } : { t: 'baru', col: '#8e8e93', bg: '#f2f2f7' })
+  return (
+    <div style={{ marginBottom: last ? 0 : 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+        <span style={{ fontSize: 13, fontWeight: 600, color: '#1c1c1e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginRight: 8 }}>{c.name}</span>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <span style={{ fontSize: 11, fontWeight: 700, color: chip.col, background: chip.bg, borderRadius: 6, padding: '2px 7px' }}>{chip.t}</span>
+          <span style={{ fontSize: 13, fontWeight: 700, color: '#1c1c1e' }}>{formatRp(c.total)}</span>
+        </span>
+      </div>
+      <div style={{ height: 5, background: '#f2f2f7', borderRadius: 3 }}>
+        <div style={{ height: '100%', width: `${max ? (c.total / max * 100) : 0}%`, background: 'linear-gradient(90deg,#007AFF,#5856D6)', borderRadius: 3 }} />
+      </div>
+      <div style={{ fontSize: 10.5, color: '#aeaeb2', marginTop: 3 }}>{c.share.toFixed(0)}% · terakhir {c.lastYM ? ymLong(c.lastYM) : '–'}{c.gap >= 2 && c.gap < 90 ? ` · ${c.gap} bln lalu` : ''}</div>
+    </div>
+  )
+}
+
 export default function Reports() {
   const { isRole } = useAuth()
   const today = new Date().toISOString().slice(0, 10)
@@ -216,12 +284,14 @@ export default function Reports() {
   const [monthlyDocs, setMonthlyDocs] = useState([])
   useEffect(() => {
     const from = new Date(); from.setMonth(from.getMonth() - 11); from.setDate(1)
-    supabase.from('documents').select('date,status,total,items').eq('type', 'SO').gte('date', from.toISOString().slice(0, 10))
+    supabase.from('documents').select('date,status,total,items,client_name').eq('type', 'SO').gte('date', from.toISOString().slice(0, 10))
       .then(({ data }) => { if (data) setMonthlyDocs(data) })
   }, [])
   const monthSeries = useMemo(() => buildMonthSeries(monthlyDocs, 12), [monthlyDocs])
   const audit = useMemo(() => auditOmset(monthSeries), [monthSeries])
   const findings = useMemo(() => auditFindings(audit), [audit])
+  const clientAudit = useMemo(() => auditClients(monthlyDocs), [monthlyDocs])
+  const clientFinds = useMemo(() => clientFindings(clientAudit), [clientAudit])
 
   async function fetchData() {
     setLoading(true)
@@ -474,6 +544,28 @@ export default function Reports() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                 {findings.map((f, i) => <Finding key={i} sev={f[0]} text={f[1]} />)}
               </div>
+            </>
+          )}
+        </div>
+
+        {/* Audit per Klien */}
+        <div style={{ ...card, marginBottom: 12 }}>
+          <div style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e' }}>Audit per Klien</div>
+          <div style={{ fontSize: 12, color: '#8e8e93', margin: '2px 0 12px' }}>12 bulan terakhir · badge = tren 3 bln terakhir vs sebelumnya</div>
+          {clientAudit.list.length === 0 ? (
+            <div style={{ color: '#8e8e93', fontSize: 13 }}>Belum ada data klien.</div>
+          ) : (
+            <>
+              <div style={{ marginBottom: clientFinds.length ? 14 : 0 }}>
+                {clientAudit.list.slice(0, 6).map((c, i, arr) => (
+                  <ClientRow key={c.name} c={c} max={clientAudit.list[0].total} last={i === arr.length - 1} />
+                ))}
+              </div>
+              {clientFinds.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 9, borderTop: '1px solid #f2f2f7', paddingTop: 12 }}>
+                  {clientFinds.map((f, i) => <Finding key={i} sev={f[0]} text={f[1]} />)}
+                </div>
+              )}
             </>
           )}
         </div>
