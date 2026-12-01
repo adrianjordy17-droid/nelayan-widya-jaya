@@ -91,6 +91,116 @@ function LineChart({ data }) {
   )
 }
 
+const MONTHS_SHORT = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des']
+function ymShort(ym){ if(!ym) return ''; const [y,m]=ym.split('-').map(Number); return MONTHS_SHORT[m-1] + (m===1?` '${String(y).slice(2)}`:'') }
+function ymLong(ym){ if(!ym) return ''; const [y,m]=ym.split('-').map(Number); return `${MONTHS_SHORT[m-1]} ${y}` }
+function shiftYM(ym,delta){ const [y,m]=ym.split('-').map(Number); const d=new Date(y,m-1+delta,1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}` }
+function niceMax(v){ if(v<=0) return 1; const mag=Math.pow(10,Math.floor(Math.log10(v))); const nn=v/mag; const s=nn<=1?1:nn<=2?2:nn<=2.5?2.5:nn<=5?5:10; return s*mag }
+
+function buildMonthSeries(docs, n = 12) {
+  const today = new Date()
+  const curYM = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}`
+  const start = shiftYM(curYM, -(n - 1))
+  const totals = {}
+  ;(docs || []).forEach(d => {
+    if (d.status === 'cancelled') return
+    const ym = (d.date || '').slice(0, 7)
+    if (!ym) return
+    totals[ym] = (totals[ym] || 0) + docTotal(d)
+  })
+  const out = []
+  for (let i = 0; i < n; i++) { const ym = shiftYM(start, i); out.push({ ym, label: ymShort(ym), total: totals[ym] || 0 }) }
+  return out
+}
+
+function auditOmset(series) {
+  const filled = series.filter(s => s.total > 0)
+  const n = filled.length
+  if (n === 0) return { n: 0, flags: {} }
+  const vals = filled.map(s => s.total)
+  const total = vals.reduce((a, b) => a + b, 0)
+  const avg = total / n
+  const sorted = [...filled].sort((a, b) => a.total - b.total)
+  const minM = sorted[0], maxM = sorted[sorted.length - 1]
+  const variance = vals.reduce((a, v) => a + Math.pow(v - avg, 2), 0) / n
+  const sd = Math.sqrt(variance); const cv = avg ? sd / avg : 0
+  const pts = []; series.forEach((s, i) => { if (s.total > 0) pts.push([i, s.total]) })
+  let slope = 0, slopePct = 0, fit = null, intercept = 0
+  if (pts.length >= 2) {
+    const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length
+    const my = pts.reduce((a, p) => a + p[1], 0) / pts.length
+    let num = 0, den = 0; pts.forEach(p => { num += (p[0]-mx)*(p[1]-my); den += Math.pow(p[0]-mx,2) })
+    slope = den ? num/den : 0; intercept = my - slope*mx; slopePct = avg ? slope/avg*100 : 0; fit = i => intercept + slope*i
+  }
+  const moms = []
+  for (let i = 1; i < series.length; i++) { if (series[i].total>0 && series[i-1].total>0) moms.push((series[i].total-series[i-1].total)/series[i-1].total*100) }
+  const momAvg = moms.length ? moms.reduce((a,b)=>a+b,0)/moms.length : null
+  const first = filled[0], last = filled[filled.length-1]
+  const totalGrowth = first.total ? (last.total-first.total)/first.total*100 : null
+  const flags = {}
+  if (n >= 4 && sd > 0) filled.forEach(s => { const z=(s.total-avg)/sd; if (Math.abs(z)>1.5) flags[s.ym]=z })
+  let decline = 0
+  for (let i = series.length-1; i >= 1; i--) { const a=series[i].total, b=series[i-1].total; if (a===0) continue; if (b===0) break; if (a<b) decline++; else break }
+  const projection = fit ? Math.max(0, fit(series.length)) : null
+  const projYM = shiftYM(series[series.length-1].ym, 1)
+  return { n, total, avg, minM, maxM, cv, sd, slope, slopePct, fit, momAvg, totalGrowth, flags, decline, projection, projYM, first, last }
+}
+
+function auditFindings(a) {
+  const f = []
+  if (!a.n) return f
+  const sp = a.slopePct || 0
+  if (sp > 3) f.push(['baik', `Omset cenderung naik ~${sp.toFixed(1)}% dari rata-rata tiap bulan. Pertahankan.`])
+  else if (sp < -3) f.push(['kritis', `Omset cenderung turun ~${Math.abs(sp).toFixed(1)}% dari rata-rata tiap bulan. Telusuri penyebabnya.`])
+  else f.push(['perhati', `Omset relatif datar (${sp>=0?'+':''}${sp.toFixed(1)}%/bln) — bertahan tapi belum tumbuh.`])
+  if (a.decline >= 3) f.push(['kritis', `Omset turun ${a.decline} bulan berturut-turut. Ini pola, bukan kebetulan.`])
+  if (a.cv > 0.35) f.push(['perhati', `Fluktuasi tinggi (${Math.round(a.cv*100)}%). Selisih bulan terbaik & terburuk ${formatRpFull(a.maxM.total - a.minM.total)} — siapkan cadangan kas.`])
+  else if (a.cv < 0.15) f.push(['baik', `Omset stabil (fluktuasi ${Math.round(a.cv*100)}%). Perencanaan kas bisa pakai rata-rata.`])
+  const flagged = Object.keys(a.flags)
+  if (flagged.length) f.push(['perhati', `Bulan janggal: ${flagged.map(ym=>ymLong(ym)).join(', ')} — menyimpang jauh dari rata-rata, cek penyebab (promo besar/libur/salah input).`])
+  if (a.maxM && a.minM) f.push(['info', `Tertinggi ${ymLong(a.maxM.ym)} (${formatRpFull(a.maxM.total)}), terendah ${ymLong(a.minM.ym)} (${formatRpFull(a.minM.total)}).`])
+  if (a.projection != null) f.push(['info', `Perkiraan ${ymLong(a.projYM)}: ~${formatRpFull(a.projection)} bila tren berlanjut (kasar, abaikan musiman).`])
+  return f
+}
+
+function MonthlyBarChart({ series, audit }) {
+  if (!series || !series.length) return <div style={{ height: 180, display:'flex', alignItems:'center', justifyContent:'center', color:'#c7c7cc', fontSize:13 }}>Belum ada data</div>
+  const W=600, H=220, padL=46, padR=10, padT=14, padB=26
+  const plotW=W-padL-padR, plotH=H-padT-padB
+  const maxV=niceMax(Math.max(...series.map(s=>s.total),1))
+  const y=v=>padT+plotH-(v/maxV)*plotH
+  const slot=plotW/series.length, bw=Math.min(32, slot*0.62)
+  const fmtAxis=v=> v>=1e9?`${(v/1e9).toFixed(1)}M`: v>=1e6?`${(v/1e6).toFixed(0)}jt`: v>=1e3?`${(v/1e3).toFixed(0)}rb`:`${Math.round(v)}`
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} style={{ width:'100%', height:200 }}>
+      {[0,.25,.5,.75,1].map((r,i)=>{ const val=maxV*r; const gy=padT+plotH-(r*plotH); return <g key={i}><line x1={padL} y1={gy} x2={W-padR} y2={gy} stroke="#f2f2f7" /><text x={padL-6} y={gy+3} textAnchor="end" fontSize={9} fill="#aeaeb2" fontFamily="system-ui">{fmtAxis(val)}</text></g> })}
+      {series.map((s,i)=>{ const cx=padL+slot*i+slot/2; const lbl=<text key={`t${i}`} x={cx} y={H-8} textAnchor="middle" fontSize={9} fill={s.total>0?'#8e8e93':'#c7c7cc'} fontFamily="system-ui">{s.label}</text>; if(s.total<=0) return lbl; const top=y(s.total); const flagged=audit && audit.flags && audit.flags[s.ym]!=null; return <g key={i}><rect x={cx-bw/2} y={top} width={bw} height={Math.max(1,padT+plotH-top)} rx={3} fill={flagged?'#FF9500':'#007AFF'} opacity={0.9}><title>{ymLong(s.ym)}: {formatRpFull(s.total)}</title></rect>{lbl}</g> })}
+      {audit && audit.avg>0 && <line x1={padL} y1={y(audit.avg)} x2={W-padR} y2={y(audit.avg)} stroke="#8e8e93" strokeDasharray="4 4" strokeWidth={1} />}
+      {audit && audit.fit && (()=>{ const x0=padL+slot/2, x1=padL+slot*(series.length-1)+slot/2; const v0=Math.max(0,audit.fit(0)), v1=Math.max(0,audit.fit(series.length-1)); return <line x1={x0} y1={y(v0)} x2={x1} y2={y(v1)} stroke={audit.slope<0?'#FF3B30':'#34C759'} strokeWidth={1.8} /> })()}
+    </svg>
+  )
+}
+
+function AuditTile({ label, value, color, sub }) {
+  return (
+    <div style={{ background:'#f7f8fa', borderRadius:12, padding:'12px 14px' }}>
+      <div style={{ fontSize:11, color:'#8e8e93', fontWeight:600 }}>{label}</div>
+      <div style={{ fontSize:18, fontWeight:700, color: color||'#1c1c1e', marginTop:2, letterSpacing:-0.3 }}>{value}</div>
+      {sub && <div style={{ fontSize:10.5, color:'#aeaeb2', marginTop:2 }}>{sub}</div>}
+    </div>
+  )
+}
+const AUDIT_SEV = { kritis:{c:'#FF3B30',l:'Kritis'}, perhati:{c:'#FF9500',l:'Perhatian'}, baik:{c:'#34C759',l:'Baik'}, info:{c:'#8e8e93',l:'Info'} }
+function Finding({ sev, text }) {
+  const s = AUDIT_SEV[sev] || AUDIT_SEV.info
+  return (
+    <div style={{ display:'flex', gap:10, alignItems:'flex-start' }}>
+      <span style={{ flexShrink:0, fontSize:9.5, fontWeight:700, color:s.c, textTransform:'uppercase', letterSpacing:'.04em', width:62, paddingTop:1 }}>{s.l}</span>
+      <span style={{ fontSize:13, color:'#3c3c43', lineHeight:1.45 }}>{text}</span>
+    </div>
+  )
+}
+
 export default function Reports() {
   const { isRole } = useAuth()
   const today = new Date().toISOString().slice(0, 10)
@@ -101,6 +211,17 @@ export default function Reports() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => { fetchData() }, [dateFrom, dateTo])
+
+  // Data 12 bulan terakhir untuk grafik & audit omset (independen dari filter periode)
+  const [monthlyDocs, setMonthlyDocs] = useState([])
+  useEffect(() => {
+    const from = new Date(); from.setMonth(from.getMonth() - 11); from.setDate(1)
+    supabase.from('documents').select('date,status,total,items').eq('type', 'SO').gte('date', from.toISOString().slice(0, 10))
+      .then(({ data }) => { if (data) setMonthlyDocs(data) })
+  }, [])
+  const monthSeries = useMemo(() => buildMonthSeries(monthlyDocs, 12), [monthlyDocs])
+  const audit = useMemo(() => auditOmset(monthSeries), [monthSeries])
+  const findings = useMemo(() => auditFindings(audit), [audit])
 
   async function fetchData() {
     setLoading(true)
@@ -328,6 +449,33 @@ export default function Reports() {
               <LineChart data={chartData} />
             )}
           </div>
+        </div>
+
+        {/* Grafik Omset Bulanan */}
+        <div style={{ ...card, marginBottom: 12 }}>
+          <div style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e' }}>Grafik Omset Bulanan</div>
+          <div style={{ fontSize: 12, color: '#8e8e93', margin: '2px 0 10px' }}>12 bulan terakhir · garis putus = rata-rata · garis warna = tren · oranye = bulan janggal</div>
+          <MonthlyBarChart series={monthSeries} audit={audit} />
+        </div>
+
+        {/* Audit Omset */}
+        <div style={{ ...card, marginBottom: 12 }}>
+          <div style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e', marginBottom: 12 }}>Audit Omset</div>
+          {audit.n < 2 ? (
+            <div style={{ color: '#8e8e93', fontSize: 13 }}>Butuh minimal 2 bulan berisi omset untuk audit.</div>
+          ) : (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 14 }}>
+                <AuditTile label="Rata-rata / bulan" value={formatRp(audit.avg)} />
+                <AuditTile label="Tren" value={`${audit.slopePct >= 0 ? '+' : ''}${audit.slopePct.toFixed(1)}%/bln`} color={audit.slopePct >= 0 ? '#34C759' : '#FF3B30'} />
+                <AuditTile label="Fluktuasi" value={`${Math.round(audit.cv * 100)}%`} color={audit.cv > 0.35 ? '#FF3B30' : '#8e8e93'} sub={audit.cv > 0.35 ? 'tidak stabil' : audit.cv < 0.15 ? 'stabil' : 'sedang'} />
+                <AuditTile label="Pertumbuhan" value={audit.totalGrowth == null ? '–' : `${audit.totalGrowth >= 0 ? '+' : ''}${audit.totalGrowth.toFixed(0)}%`} color={(audit.totalGrowth || 0) >= 0 ? '#34C759' : '#FF3B30'} sub={`${audit.first.label} → ${audit.last.label}`} />
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                {findings.map((f, i) => <Finding key={i} sev={f[0]} text={f[1]} />)}
+              </div>
+            </>
+          )}
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
