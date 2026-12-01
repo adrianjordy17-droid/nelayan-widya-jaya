@@ -20,7 +20,6 @@ const NAV_ITEMS = [
   { path: '/dashboard/reports',     label: 'Laporan',        icon: BarChart2,       feature: 'reports' },
   { path: '/dashboard/attendance',  label: 'Absensi',        icon: CalendarCheck,   feature: 'attendance' },
   { path: '/dashboard/employees',   label: 'Karyawan',       icon: Briefcase,       feature: 'settings' },
-  { path: '/dashboard/jobdesk',     label: 'Jobdesk',        icon: ClipboardList,   feature: 'jobdesk' },
   { path: '/dashboard/products',    label: 'Produk & Harga', icon: Tag,             feature: 'products' },
   { path: '/dashboard/settings',    label: 'Pengaturan',     icon: Settings2,       feature: 'settings' },
 ]
@@ -38,7 +37,6 @@ const PAGE_TITLE = {
   '/dashboard/reports':     'Laporan & Analitik',
   '/dashboard/attendance':  'Absensi Karyawan',
   '/dashboard/employees':   'Karyawan',
-  '/dashboard/jobdesk':     'Jobdesk — Tugas Staf',
   '/dashboard/products':    'Produk & Daftar Harga',
   '/dashboard/settings':    'Pengaturan',
 }
