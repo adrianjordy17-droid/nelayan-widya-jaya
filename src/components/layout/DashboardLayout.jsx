@@ -114,7 +114,8 @@ function SidebarLink({ path, label, Icon, feature, hasPermission, onNavClick }) 
         display: 'flex', alignItems: 'center', gap: 9,
         padding: '7px 10px', borderRadius: 7, marginBottom: 1,
         textDecoration: 'none',
-        background: isActive ? '#0a84ff' : hover ? 'rgba(255,255,255,0.07)' : 'transparent',
+        background: isActive ? 'linear-gradient(135deg, rgba(10,132,255,0.95), rgba(10,132,255,0.72))' : hover ? 'rgba(255,255,255,0.08)' : 'transparent',
+        boxShadow: isActive ? '0 2px 10px rgba(10,132,255,0.35), inset 0 1px 0 rgba(255,255,255,0.25)' : 'none',
         transition: 'background 0.12s',
       })}
       onMouseEnter={() => setHover(true)}
@@ -217,7 +218,7 @@ export default function DashboardLayout() {
   const closeSidebar = () => setSidebarOpen(false)
 
   return (
-    <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" }}>
+    <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif", background: 'linear-gradient(155deg, #e8eef6 0%, #f2f2f7 45%, #e9eef6 100%)' }}>
 
       {isMobile && sidebarOpen && (
         <div onClick={closeSidebar} style={{ position: 'fixed', inset: 0, zIndex: 99, background: 'rgba(0,0,0,0.5)' }} />
@@ -225,7 +226,11 @@ export default function DashboardLayout() {
 
       <aside style={{
         width: 220, flexShrink: 0, height: '100vh', overflow: 'hidden',
-        background: '#1c1c1e', display: 'flex', flexDirection: 'column',
+        background: 'linear-gradient(180deg, rgba(28,28,30,0.84), rgba(28,28,30,0.72))',
+        backdropFilter: 'blur(28px) saturate(180%)', WebkitBackdropFilter: 'blur(28px) saturate(180%)',
+        borderRight: '0.5px solid rgba(255,255,255,0.10)',
+        boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.05)',
+        display: 'flex', flexDirection: 'column',
         ...(isMobile ? {
           position: 'fixed', top: 0, left: 0, zIndex: 100,
           transform: sidebarOpen ? 'translateX(0)' : 'translateX(-100%)',
@@ -271,7 +276,7 @@ export default function DashboardLayout() {
       </aside>
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <header style={{ height: 48, flexShrink: 0, background: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(12px)', borderBottom: '0.5px solid rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 20px' }}>
+        <header style={{ height: 48, flexShrink: 0, background: 'rgba(255,255,255,0.6)', backdropFilter: 'blur(24px) saturate(180%)', WebkitBackdropFilter: 'blur(24px) saturate(180%)', borderBottom: '0.5px solid rgba(255,255,255,0.6)', boxShadow: '0 1px 0 rgba(0,0,0,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {isMobile && (
               <button onClick={() => setSidebarOpen(v => !v)} style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', width: 32, height: 32, borderRadius: 8, color: '#1c1c1e', padding: 0 }}>
@@ -299,7 +304,7 @@ export default function DashboardLayout() {
           </div>
         </header>
 
-        <main style={{ flex: 1, overflowY: 'auto', background: '#f2f2f7', padding: '24px 28px' }}>
+        <main style={{ flex: 1, overflowY: 'auto', background: 'transparent', padding: '24px 28px' }}>
           <Outlet />
         </main>
       </div>
