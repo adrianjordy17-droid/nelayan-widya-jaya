@@ -520,6 +520,7 @@ export default function Documents() {
   const [selectedDay, setSelectedDay] = useState('')   // '' = seluruh bulan; 'YYYY-MM-DD' = satu tanggal
   const [receivedRefs, setReceivedRefs] = useState(() => new Set()) // No. SO yang Terima Barang-nya sudah LENGKAP (boleh GR)
   const [partialRefs, setPartialRefs] = useState(() => new Set())   // No. SO yang Terima Barang-nya masih partial (belum lengkap)
+  const [partialItems, setPartialItems] = useState({})              // { No.SO: [{name, received, ordered, unit}] } item yang masih kurang
   const [deleteConfirm, setDeleteConfirm] = useState(null) // dokumen yang akan dihapus
 
   const navigate = useNavigate()
@@ -535,18 +536,26 @@ export default function Documents() {
 
   // Laporan Terima Barang: lengkap (gate GR) vs masih partial (badge di dokumen)
   useEffect(() => {
-    supabase.from('delivery_reports').select('do_ref, weight_received, is_complete')
+    supabase.from('delivery_reports').select('do_ref, weight_received, is_complete, items')
       .then(({ data }) => {
         if (!data) return
-        const complete = new Set(), partial = new Set()
+        const complete = new Set(), partial = new Set(), items = {}
         data.forEach(r => {
           if (!r.do_ref) return
           const isComplete = r.is_complete === true || (r.is_complete == null && r.weight_received != null) // legacy = lengkap
           if (isComplete) complete.add(r.do_ref)
-          else if (r.weight_received != null) partial.add(r.do_ref) // sudah terima sebagian, belum lengkap
+          else if (r.weight_received != null) {
+            partial.add(r.do_ref) // sudah terima sebagian, belum lengkap
+            // daftar item yang masih kurang (received < pesan / belum diterima)
+            const short = (Array.isArray(r.items) ? r.items : [])
+              .map(it => ({ name: it.name || '', received: it.received, ordered: it.qty, unit: it.unit || '' }))
+              .filter(it => it.ordered != null ? ((it.received || 0) + 0.0001 < it.ordered) : (it.received == null))
+            if (short.length) items[r.do_ref] = short
+          }
         })
         setReceivedRefs(complete)
         setPartialRefs(partial)
+        setPartialItems(items)
       })
   }, [])
 
@@ -1011,7 +1020,9 @@ export default function Documents() {
                 {list.map((doc, idx) => {
                   const cfg = DOC_CFG[doc.type]
                   const st  = STATUS_CFG[doc.status] || STATUS_CFG.draft
-                  const isPartial = (doc.type === 'SO' || doc.type === 'DO') && partialRefs.has(doc.type === 'SO' ? doc.number : doc.refNumber)
+                  const soNo = doc.type === 'SO' ? doc.number : doc.refNumber
+                  const isPartial = (doc.type === 'SO' || doc.type === 'DO') && partialRefs.has(soNo)
+                  const partialCount = isPartial ? (partialItems[soNo]?.length || 0) : 0
                   return (
                     <div key={doc.id} onClick={() => setDetail(doc)} style={{
                       display: 'flex', alignItems: 'center', gap: 13, padding: '13px 16px', cursor: 'pointer',
@@ -1024,7 +1035,7 @@ export default function Documents() {
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
                           <span style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e' }}>{doc.number}</span>
                           <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: st.bg, color: st.color }}>{st.label}</span>
-                          {isPartial && <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: '#fff8e1', color: '#b45309' }}>Partial</span>}
+                          {isPartial && <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: '#fff8e1', color: '#b45309' }}>Partial{partialCount ? ` · ${partialCount} item` : ''}</span>}
                         </div>
                         <p style={{ fontSize: 13.5, color: '#3c3c43', margin: 0 }}>{doc.clientName}</p>
                         {doc.refNumber && <p style={{ fontSize: 11.5, color: '#8e8e93', margin: '2px 0 0' }}>Ref: {doc.refNumber}</p>}
@@ -1370,6 +1381,30 @@ export default function Documents() {
                   </div>
                 </div>
               )}
+
+              {/* Item yang masih partial (belum lengkap diterima) */}
+              {(detail.type === 'SO' || detail.type === 'DO') && (() => {
+                const soNo = detail.type === 'SO' ? detail.number : detail.refNumber
+                const short = partialRefs.has(soNo) ? (partialItems[soNo] || []) : []
+                if (!short.length) return null
+                return (
+                  <div>
+                    <SLabel text="Barang Masih Partial" />
+                    <div style={{ background: '#fffdf5', borderRadius: 13, padding: '12px 16px', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(180,83,9,.18)' }}>
+                      <p style={{ fontSize: 12, color: '#b45309', margin: '0 0 8px', fontWeight: 600 }}>{detail.clientName} · {short.length} barang belum lengkap diterima</p>
+                      {short.map((it, i) => (
+                        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 0', borderTop: i === 0 ? 'none' : '0.5px solid #f3ead6' }}>
+                          <span style={{ fontSize: 13.5, color: '#3c3c43' }}>{it.name}</span>
+                          <span style={{ fontSize: 12.5, fontWeight: 600, color: '#b45309' }}>
+                            {it.received != null ? `${+Number(it.received).toFixed(2)}` : '0'}{it.ordered != null ? ` / ${it.ordered}` : ''} {it.unit}
+                            {it.ordered != null ? <span style={{ color: '#8e8e93', fontWeight: 500 }}> · sisa {+(it.ordered - (it.received || 0)).toFixed(2)}</span> : null}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })()}
 
               {/* Action Buttons */}
               {canEdit && (detail.status === 'draft' || detail.status === 'pending') && (
