@@ -48,7 +48,7 @@ export default function Deliveries() {
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [active, setActive] = useState(null)
   const [detailReport, setDetailReport] = useState(null)
-  const [form, setForm] = useState({ sent: {}, received: {}, photoFile: null, photoPreview: null, notes: '' })
+  const [form, setForm] = useState({ sent: {}, received: {}, photoFile: null, photoPreview: null, notes: '', step: 'keluar' })
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const photoRef = useRef(null)
@@ -95,7 +95,9 @@ export default function Deliveries() {
       sentMap[i] = prev && prev.sent != null ? String(prev.sent) : ''
       recMap[i] = prev && prev.received != null ? String(prev.received) : ''
     })
-    setForm({ sent: sentMap, received: recMap, photoFile: null, photoPreview: existing?.photoReceivedUrl || null, notes: existing?.notes || '' })
+    // Step 1 "keluar" = input barang dibawa dari gudang; Step 2 "terima" = input barang diterima (setelah nota di tangan)
+    const step = (existing && existing.weightSent != null) ? 'terima' : 'keluar'
+    setForm({ sent: sentMap, received: recMap, photoFile: null, photoPreview: existing?.photoReceivedUrl || null, notes: existing?.notes || '', step })
     setSaved(false)
     setActive(doc)
   }
@@ -132,6 +134,9 @@ export default function Deliveries() {
       const anySent = itemsArr.some(x => x.sent != null)
       const weightSent = anySent ? itemsArr.reduce((a, x) => a + (x.sent || 0), 0) : null
       const weightReceived = anyRecv ? itemsArr.reduce((a, x) => a + (x.received || 0), 0) : null
+
+      if (form.step === 'keluar' && !anySent) { setSaving(false); alert('Isi dulu berat barang yang keluar dari gudang.'); return }
+      if (form.step === 'terima' && !anyRecv) { setSaving(false); alert('Isi berat barang yang diterima (sesuai nota) sebelum konfirmasi.'); return }
 
       const row = {
         id,
@@ -243,11 +248,12 @@ export default function Deliveries() {
             {daySOs.map((d, idx) => {
               const rep = reportBySo[d.id]
               const received = rep?.weightReceived != null
+              const outOnly = !received && rep?.weightSent != null   // barang sudah keluar gudang, nunggu nota
               const diff = (rep?.weightReceived != null && rep?.weightSent != null) ? rep.weightReceived - rep.weightSent : null
               const ch = diff != null ? diffChip(diff) : null
               return (
                 <div key={d.id} onClick={() => openSO(d)} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', cursor: 'pointer', borderBottom: idx === daySOs.length - 1 ? 'none' : '0.5px solid #f0f0f0' }}>
-                  <div style={{ width: 44, height: 44, borderRadius: 12, flexShrink: 0, background: received ? 'linear-gradient(135deg, #34c759, #30d158)' : 'linear-gradient(135deg, #ff9500, #ff6b00)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <div style={{ width: 44, height: 44, borderRadius: 12, flexShrink: 0, background: received ? 'linear-gradient(135deg, #34c759, #30d158)' : outOnly ? 'linear-gradient(135deg, #007aff, #30b0ff)' : 'linear-gradient(135deg, #ff9500, #ff6b00)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     {received ? <Check size={20} color="white" strokeWidth={2.5} /> : <Store size={20} color="white" strokeWidth={1.8} />}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
@@ -264,8 +270,10 @@ export default function Deliveries() {
                           </span>
                           {ch && <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 7px', borderRadius: 6, background: ch.bg, color: ch.col }}>{ch.label} kg</span>}
                         </>
+                      ) : outOnly ? (
+                        <span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: '#eff6ff', color: '#0366d6' }}>Barang keluar {rep.weightSent} kg · tunggu nota, tap isi terima</span>
                       ) : (
-                        <span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: '#fff3e0', color: '#e65100' }}>Belum diterima · tap untuk isi</span>
+                        <span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: '#fff3e0', color: '#e65100' }}>Belum diisi · tap untuk isi</span>
                       )}
                     </div>
                   </div>
@@ -367,9 +375,22 @@ export default function Deliveries() {
                 </div>
               </div>
 
-              {/* Timbang per item: gudang → diterima */}
+              {/* Timbang per item: 2 tahap — (1) barang keluar gudang, (2) barang diterima setelah nota */}
               <div>
-                <p style={{ fontSize: 12, fontWeight: 600, color: '#6e6e73', textTransform: 'uppercase', letterSpacing: '0.06em', paddingLeft: 6, marginBottom: 8 }}>Berat Gudang → Diterima (per barang)</p>
+                <div style={{ display: 'flex', gap: 6, background: '#e4e4e9', borderRadius: 11, padding: 3, marginBottom: 10 }}>
+                  {[['keluar', '1 · Keluar Gudang'], ['terima', '2 · Terima (nota)']].map(([k, label]) => (
+                    <button key={k} onClick={() => setForm(f => ({ ...f, step: k }))} style={{
+                      flex: 1, padding: '9px 8px', border: 'none', cursor: 'pointer', ...FF, fontSize: 12.5, fontWeight: 600, borderRadius: 9,
+                      background: form.step === k ? 'white' : 'transparent', color: form.step === k ? '#1c1c1e' : '#8e8e93',
+                      boxShadow: form.step === k ? '0 1px 2px rgba(0,0,0,0.12)' : 'none',
+                    }}>{label}</button>
+                  ))}
+                </div>
+                <p style={{ fontSize: 11.5, color: '#8e8e93', paddingLeft: 6, marginTop: 0, marginBottom: 8 }}>
+                  {form.step === 'keluar'
+                    ? 'Isi berat barang yang dibawa keluar dari gudang dulu. Nanti balik ke sini untuk isi berat diterima pas nota sudah di tangan.'
+                    : 'Isi berat yang benar-benar diterima (sesuai nota). Setelah disimpan, order otomatis jadi Terkirim di Dokumen.'}
+                </p>
                 <div style={{ background: 'white', borderRadius: 13, overflow: 'hidden', boxShadow: '0 1px 1px rgba(0,0,0,0.04), 0 0 0 0.5px rgba(0,0,0,0.07)' }}>
                   {activeItems.length === 0 && <div style={{ padding: '18px 16px', textAlign: 'center', color: '#8e8e93', fontSize: 13 }}>SO ini belum ada barang.</div>}
                   {activeItems.map((it, i) => {
@@ -388,20 +409,26 @@ export default function Deliveries() {
                             <input type="number" step="0.1" min="0" value={form.sent[i] ?? ''} onChange={e => setForm(f => ({ ...f, sent: { ...f.sent, [i]: e.target.value } }))} placeholder="0.0" style={{ flex: 1, border: 'none', outline: 'none', textAlign: 'right', fontSize: 15, color: '#1c1c1e', background: 'transparent', fontFamily: 'inherit', minWidth: 0 }} />
                             <span style={{ fontSize: 12, color: '#8e8e93' }}>kg</span>
                           </div>
-                          <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, background: '#f0fdf4', borderRadius: 9, padding: '6px 10px' }}>
-                            <span style={{ fontSize: 11, color: '#1b7a5a', fontWeight: 600 }}>Terima</span>
-                            <input type="number" step="0.1" min="0" value={form.received[i] ?? ''} onChange={e => setForm(f => ({ ...f, received: { ...f.received, [i]: e.target.value } }))} placeholder="0.0" style={{ flex: 1, border: 'none', outline: 'none', textAlign: 'right', fontSize: 15, color: '#1c1c1e', background: 'transparent', fontFamily: 'inherit', minWidth: 0 }} />
-                            <span style={{ fontSize: 12, color: '#8e8e93' }}>kg</span>
-                          </div>
+                          {form.step === 'terima' && (
+                            <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, background: '#f0fdf4', borderRadius: 9, padding: '6px 10px' }}>
+                              <span style={{ fontSize: 11, color: '#1b7a5a', fontWeight: 600 }}>Terima</span>
+                              <input type="number" step="0.1" min="0" value={form.received[i] ?? ''} onChange={e => setForm(f => ({ ...f, received: { ...f.received, [i]: e.target.value } }))} placeholder="0.0" style={{ flex: 1, border: 'none', outline: 'none', textAlign: 'right', fontSize: 15, color: '#1c1c1e', background: 'transparent', fontFamily: 'inherit', minWidth: 0 }} />
+                              <span style={{ fontSize: 12, color: '#8e8e93' }}>kg</span>
+                            </div>
+                          )}
                         </div>
-                        {ch && <div style={{ textAlign: 'right', marginTop: 6 }}><span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: ch.bg, color: ch.col }}>{ch.label} kg</span></div>}
+                        {form.step === 'terima' && ch && <div style={{ textAlign: 'right', marginTop: 6 }}><span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: ch.bg, color: ch.col }}>{ch.label} kg</span></div>}
                       </div>
                     )
                   })}
                   {activeItems.length > 0 && (
                     <div style={{ padding: '12px 16px', borderTop: '0.5px solid #e5e5ea', background: '#fafafa', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <p style={{ fontSize: 13.5, fontWeight: 600, color: '#1c1c1e', margin: 0 }}>Total: {totSent.toLocaleString('id-ID')} → {totRecv.toLocaleString('id-ID')} kg</p>
-                      {(totSent > 0 || totRecv > 0) && (() => { const ch = diffChip(totDiff); return <span style={{ fontSize: 13, fontWeight: 700, color: ch.col }}>{ch.label} kg</span> })()}
+                      <p style={{ fontSize: 13.5, fontWeight: 600, color: '#1c1c1e', margin: 0 }}>
+                        {form.step === 'keluar'
+                          ? `Total gudang: ${totSent.toLocaleString('id-ID')} kg`
+                          : `Total: ${totSent.toLocaleString('id-ID')} → ${totRecv.toLocaleString('id-ID')} kg`}
+                      </p>
+                      {form.step === 'terima' && (totSent > 0 || totRecv > 0) && (() => { const ch = diffChip(totDiff); return <span style={{ fontSize: 13, fontWeight: 700, color: ch.col }}>{ch.label} kg</span> })()}
                     </div>
                   )}
                 </div>
@@ -418,9 +445,14 @@ export default function Deliveries() {
             </div>
 
             <div style={{ padding: '0 16px 16px' }}>
-              <button onClick={saveReceipt} disabled={saving} style={{ width: '100%', padding: '15px', background: saved ? '#28cd41' : '#34c759', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, transition: 'background 0.2s' }}>
-                {saved ? <><Check size={16} /> Tersimpan!</> : <><Check size={16} /> Simpan Terima Barang</>}
+              <button onClick={saveReceipt} disabled={saving} style={{ width: '100%', padding: '15px', background: saved ? '#28cd41' : (form.step === 'keluar' ? '#007aff' : '#34c759'), border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, transition: 'background 0.2s' }}>
+                {saved ? <><Check size={16} /> Tersimpan!</> : form.step === 'keluar' ? <><Store size={16} /> Simpan Barang Keluar Gudang</> : <><Check size={16} /> Simpan &amp; Konfirmasi Terima</>}
               </button>
+              {form.step === 'keluar' && (
+                <p style={{ fontSize: 11.5, color: '#8e8e93', textAlign: 'center', margin: '10px 4px 0', lineHeight: 1.5 }}>
+                  Order belum jadi Terkirim sampai kamu isi tab <b>2 · Terima (nota)</b>.
+                </p>
+              )}
             </div>
             <div style={{ height: 24 }} />
           </div>
