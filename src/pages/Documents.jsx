@@ -518,7 +518,8 @@ export default function Documents() {
   const [liveMonth, setLiveMonth]         = useState(currentYM)
   const [showMonthPicker, setShowMonthPicker] = useState(false)
   const [selectedDay, setSelectedDay] = useState('')   // '' = seluruh bulan; 'YYYY-MM-DD' = satu tanggal
-  const [receivedRefs, setReceivedRefs] = useState(() => new Set()) // No. SO yang Laporan Terima Barang-nya sudah disubmit
+  const [receivedRefs, setReceivedRefs] = useState(() => new Set()) // No. SO yang Terima Barang-nya sudah LENGKAP (boleh GR)
+  const [partialRefs, setPartialRefs] = useState(() => new Set())   // No. SO yang Terima Barang-nya masih partial (belum lengkap)
   const [deleteConfirm, setDeleteConfirm] = useState(null) // dokumen yang akan dihapus
 
   const navigate = useNavigate()
@@ -532,12 +533,20 @@ export default function Documents() {
       })
   }, [])
 
-  // Laporan Terima Barang yang sudah disubmit (dipakai untuk gate GR)
+  // Laporan Terima Barang: lengkap (gate GR) vs masih partial (badge di dokumen)
   useEffect(() => {
-    supabase.from('delivery_reports').select('do_ref, weight_received')
+    supabase.from('delivery_reports').select('do_ref, weight_received, is_complete')
       .then(({ data }) => {
         if (!data) return
-        setReceivedRefs(new Set(data.filter(r => r.weight_received != null).map(r => r.do_ref).filter(Boolean)))
+        const complete = new Set(), partial = new Set()
+        data.forEach(r => {
+          if (!r.do_ref) return
+          const isComplete = r.is_complete === true || (r.is_complete == null && r.weight_received != null) // legacy = lengkap
+          if (isComplete) complete.add(r.do_ref)
+          else if (r.weight_received != null) partial.add(r.do_ref) // sudah terima sebagian, belum lengkap
+        })
+        setReceivedRefs(complete)
+        setPartialRefs(partial)
       })
   }, [])
 
@@ -1002,6 +1011,7 @@ export default function Documents() {
                 {list.map((doc, idx) => {
                   const cfg = DOC_CFG[doc.type]
                   const st  = STATUS_CFG[doc.status] || STATUS_CFG.draft
+                  const isPartial = (doc.type === 'SO' || doc.type === 'DO') && partialRefs.has(doc.type === 'SO' ? doc.number : doc.refNumber)
                   return (
                     <div key={doc.id} onClick={() => setDetail(doc)} style={{
                       display: 'flex', alignItems: 'center', gap: 13, padding: '13px 16px', cursor: 'pointer',
@@ -1014,6 +1024,7 @@ export default function Documents() {
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
                           <span style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e' }}>{doc.number}</span>
                           <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: st.bg, color: st.color }}>{st.label}</span>
+                          {isPartial && <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: '#fff8e1', color: '#b45309' }}>Partial</span>}
                         </div>
                         <p style={{ fontSize: 13.5, color: '#3c3c43', margin: 0 }}>{doc.clientName}</p>
                         {doc.refNumber && <p style={{ fontSize: 11.5, color: '#8e8e93', margin: '2px 0 0' }}>Ref: {doc.refNumber}</p>}
@@ -1397,7 +1408,9 @@ export default function Documents() {
                   <div style={{ width: '100%', padding: '13px 16px', background: '#fff8e1', border: '1px solid #ffe3a3', borderRadius: 13, display: 'flex', alignItems: 'center', gap: 10 }}>
                     <PackageCheck size={16} color="#b45309" style={{ flexShrink: 0 }} />
                     <p style={{ fontSize: 12.5, color: '#92400e', margin: 0, lineHeight: 1.4 }}>
-                      Buat GR terkunci — <strong>Laporan Terima Barang</strong> untuk order ini belum disubmit. Isi dulu di menu Terima Barang.
+                      {partialRefs.has(detail.refNumber)
+                        ? <>Buat GR terkunci — barang masih <strong>partial</strong> (belum lengkap). Klik <strong>Selesai — Barang Lengkap</strong> di menu Terima Barang dulu.</>
+                        : <>Buat GR terkunci — <strong>Laporan Terima Barang</strong> untuk order ini belum disubmit. Isi dulu di menu Terima Barang.</>}
                     </p>
                   </div>
                 )
