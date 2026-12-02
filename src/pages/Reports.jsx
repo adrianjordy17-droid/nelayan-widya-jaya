@@ -306,7 +306,7 @@ export default function Reports() {
     const { data, error } = await supabase
       .from('documents')
       .select('id, number, type, status, client_name, created_at, total, date, items')
-      .eq('type', 'SO')
+      .in('type', ['SO', 'GR'])
       .gte('date', dateFrom)
       .lte('date', dateTo)
       .order('date', { ascending: true })
@@ -314,10 +314,13 @@ export default function Reports() {
     setLoading(false)
   }
 
-  const activeDocs = useMemo(() => docs.filter(d => d.status !== 'cancelled'), [docs])
-  const cancelledDocs = useMemo(() => docs.filter(d => d.status === 'cancelled'), [docs])
+  const activeDocs = useMemo(() => docs.filter(d => d.type === 'SO' && d.status !== 'cancelled'), [docs])
+  const cancelledDocs = useMemo(() => docs.filter(d => d.type === 'SO' && d.status === 'cancelled'), [docs])
+  const grDocs = useMemo(() => docs.filter(d => d.type === 'GR' && d.status !== 'cancelled'), [docs])
 
   const totalRevenue = useMemo(() => activeDocs.reduce((s, d) => s + docTotal(d), 0), [activeDocs])
+  const grRevenue = useMemo(() => grDocs.reduce((s, d) => s + docTotal(d), 0), [grDocs])
+  const selisihRevenue = grRevenue - totalRevenue
   const totalTransaksi = activeDocs.length
   const totalProduk = useMemo(() =>
     activeDocs.reduce((s, d) => s + (Array.isArray(d.items) ? d.items.reduce((a, it) => a + (Number(it.qty) || 0), 0) : 0), 0),
@@ -421,7 +424,9 @@ export default function Reports() {
   ]
 
   const statCards = [
-    { label: 'Penjualan', value: formatRpFull(totalRevenue), sub: `${totalTransaksi} SO aktif`, accent: '#007AFF' },
+    { label: 'Omset PO (SO)', value: formatRpFull(totalRevenue), sub: `${totalTransaksi} SO aktif`, accent: '#007AFF' },
+    { label: 'Omset Diterima (GR)', value: formatRpFull(grRevenue), sub: `${grDocs.length} GR diterima`, accent: '#0EA5E9' },
+    { label: 'Selisih GR − SO', value: formatRpFull(selisihRevenue), sub: selisihRevenue >= 0 ? 'lebih dari PO' : 'susut dari PO', accent: selisihRevenue >= 0 ? '#34C759' : '#FF3B30' },
     { label: 'Laba Kotor', value: formatRpFull(labaKotor), sub: 'est. 25% margin', accent: '#34C759' },
     ...(isRole('owner')
       ? [{ label: 'Laba Bersih', value: formatRpFull(labaBersih), sub: 'est. 15% net margin', accent: '#30B0C7' }]
@@ -510,12 +515,22 @@ export default function Reports() {
 
         <div style={{ ...card, marginBottom: 12 }}>
           <div style={{ marginBottom: 4 }}>
-            <div style={{ fontSize: 12, color: '#8e8e93', fontWeight: 500 }}>Total Penjualan</div>
+            <div style={{ fontSize: 12, color: '#8e8e93', fontWeight: 500 }}>Total Penjualan (Omset PO)</div>
             <div style={{ fontSize: 32, fontWeight: 700, color: '#1c1c1e', letterSpacing: -1.2, marginTop: 2 }}>
               {loading ? <span style={{ color: '#c7c7cc', fontSize: 20, fontWeight: 400 }}>Memuat…</span> : formatRpFull(totalRevenue)}
             </div>
             {!loading && (
-              <div style={{ fontSize: 12, color: '#8e8e93', marginTop: 2 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: '#0EA5E9' }}>
+                  Omset diterima (GR): {formatRpFull(grRevenue)}
+                </span>
+                <span style={{ fontSize: 11, fontWeight: 600, color: selisihRevenue >= 0 ? '#34C759' : '#FF3B30', background: selisihRevenue >= 0 ? 'rgba(52,199,89,0.12)' : 'rgba(255,59,48,0.12)', padding: '2px 8px', borderRadius: 999 }}>
+                  {selisihRevenue >= 0 ? '+' : '−'}{formatRpFull(Math.abs(selisihRevenue))} {selisihRevenue >= 0 ? 'lebih' : 'susut'}
+                </span>
+              </div>
+            )}
+            {!loading && (
+              <div style={{ fontSize: 12, color: '#8e8e93', marginTop: 4 }}>
                 {dateFrom === dateTo ? dateFrom : `${dateFrom} – ${dateTo}`}
               </div>
             )}
