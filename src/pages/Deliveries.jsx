@@ -37,8 +37,12 @@ function mapReport(r) {
     soId: r.do_id || null,
     soRef: r.do_ref || '',
     items: Array.isArray(r.items) ? r.items : null,
+    isComplete: r.is_complete == null ? null : r.is_complete === true,
+    partials: Array.isArray(r.partials) ? r.partials : [],
   }
 }
+// Laporan dianggap "lengkap/selesai": flag is_complete true, atau data lama (tanpa flag) yang sudah ada berat diterima.
+function isReportComplete(r) { return !!r && (r.isComplete === true || (r.isComplete == null && r.weightReceived != null)) }
 
 export default function Deliveries() {
   const { user, profile } = useAuth()
@@ -115,7 +119,8 @@ export default function Deliveries() {
     } catch { return null }
   }
 
-  async function saveReceipt() {
+  // finalize=true -> tandai lengkap (tidak partial lagi). Dari tahap terima.
+  async function saveReceipt(finalize = false) {
     if (!active) return
     setSaving(true)
     try {
@@ -136,7 +141,22 @@ export default function Deliveries() {
       const weightReceived = anyRecv ? itemsArr.reduce((a, x) => a + (x.received || 0), 0) : null
 
       if (form.step === 'keluar' && !anySent) { setSaving(false); alert('Isi dulu berat barang yang keluar dari gudang.'); return }
-      if (form.step === 'terima' && !anyRecv) { setSaving(false); alert('Isi berat barang yang diterima (sesuai nota) sebelum konfirmasi.'); return }
+      if (form.step === 'terima' && !anyRecv) { setSaving(false); alert('Isi berat barang yang diterima (sesuai nota) dulu.'); return }
+
+      const inTerima = form.step === 'terima'
+      // is_complete: di tahap terima pakai tombol (finalize). Di tahap keluar, pertahankan status lama.
+      const isComplete = inTerima ? finalize : (existing?.isComplete === true)
+      // Catatan riwayat partial: tiap simpan di tahap terima dicatat 1 batch (snapshot berat diterima saat itu)
+      const prevPartials = Array.isArray(existing?.partials) ? existing.partials : []
+      const partials = inTerima
+        ? [...prevPartials, {
+            at: new Date().toISOString(),
+            by: profile?.name || '',
+            weight: weightReceived,
+            final: finalize,
+            items: itemsArr.filter(x => x.received != null).map(x => ({ name: x.name, received: x.received })),
+          }]
+        : prevPartials
 
       const row = {
         id,
@@ -151,20 +171,23 @@ export default function Deliveries() {
         do_id: active.id,
         do_ref: active.number || null,
         items: itemsArr,
+        is_complete: isComplete,
+        partials,
       }
 
       if (existing) {
         await supabase.from('delivery_reports').update({
           weight_sent: weightSent, weight_received: weightReceived,
           photo_received_url: photoUrl, notes: row.notes, items: itemsArr,
+          is_complete: isComplete, partials,
         }).eq('id', id)
       } else {
         await supabase.from('delivery_reports').insert(row)
       }
 
-      // Begitu Laporan Terima Barang terisi (ada berat diterima), tandai SO + DO terkait jadi "Terkirim" di Dokumen.
+      // Order jadi "Terkirim" di Dokumen HANYA saat sudah lengkap (bukan partial).
       // Tidak menurunkan status yang sudah lebih maju (GR/Invoice/dibayar).
-      if (anyRecv) {
+      if (isComplete && anyRecv) {
         const done = ['delivered', 'received', 'paid', 'cancelled']
         if (active.status && !done.includes(active.status)) {
           await supabase.from('documents').update({ status: 'delivered' }).eq('id', active.id)
@@ -186,7 +209,7 @@ export default function Deliveries() {
     }
   }
 
-  const doneCount = daySOs.filter(d => reportBySo[d.id]?.weightReceived != null).length
+  const doneCount = daySOs.filter(d => isReportComplete(reportBySo[d.id])).length
 
   const segBtn = (key, label) => (
     <button onClick={() => setView(key)} style={{
@@ -247,14 +270,15 @@ export default function Deliveries() {
           <div style={{ background: 'white', borderRadius: 13, overflow: 'hidden', boxShadow: '0 1px 1px rgba(0,0,0,0.04), 0 0 0 0.5px rgba(0,0,0,0.07)' }}>
             {daySOs.map((d, idx) => {
               const rep = reportBySo[d.id]
-              const received = rep?.weightReceived != null
-              const outOnly = !received && rep?.weightSent != null   // barang sudah keluar gudang, nunggu nota
-              const diff = (rep?.weightReceived != null && rep?.weightSent != null) ? rep.weightReceived - rep.weightSent : null
+              const complete = isReportComplete(rep)
+              const partial = !complete && rep?.weightReceived != null      // sudah terima sebagian, belum lengkap
+              const outOnly = !complete && !partial && rep?.weightSent != null   // barang keluar gudang, nunggu nota
+              const diff = (complete && rep?.weightReceived != null && rep?.weightSent != null) ? rep.weightReceived - rep.weightSent : null
               const ch = diff != null ? diffChip(diff) : null
               return (
                 <div key={d.id} onClick={() => openSO(d)} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', cursor: 'pointer', borderBottom: idx === daySOs.length - 1 ? 'none' : '0.5px solid #f0f0f0' }}>
-                  <div style={{ width: 44, height: 44, borderRadius: 12, flexShrink: 0, background: received ? 'linear-gradient(135deg, #34c759, #30d158)' : outOnly ? 'linear-gradient(135deg, #007aff, #30b0ff)' : 'linear-gradient(135deg, #ff9500, #ff6b00)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    {received ? <Check size={20} color="white" strokeWidth={2.5} /> : <Store size={20} color="white" strokeWidth={1.8} />}
+                  <div style={{ width: 44, height: 44, borderRadius: 12, flexShrink: 0, background: complete ? 'linear-gradient(135deg, #34c759, #30d158)' : partial ? 'linear-gradient(135deg, #ff9500, #ffb340)' : outOnly ? 'linear-gradient(135deg, #007aff, #30b0ff)' : 'linear-gradient(135deg, #ff9500, #ff6b00)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    {complete ? <Check size={20} color="white" strokeWidth={2.5} /> : <Store size={20} color="white" strokeWidth={1.8} />}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 3 }}>
@@ -263,13 +287,17 @@ export default function Deliveries() {
                     </div>
                     <p style={{ fontSize: 12.5, color: '#8e8e93', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{itemsSummary(d.items)}</p>
                     <div style={{ marginTop: 5, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                      {received ? (
+                      {complete ? (
                         <>
                           <span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: '#f0fdf4', color: '#1b7a5a' }}>
                             {rep.weightSent != null ? `${rep.weightSent} → ` : ''}{rep.weightReceived} kg
                           </span>
                           {ch && <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 7px', borderRadius: 6, background: ch.bg, color: ch.col }}>{ch.label} kg</span>}
                         </>
+                      ) : partial ? (
+                        <span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: '#fff8e1', color: '#b45309' }}>
+                          Partial · {rep.weightReceived} kg diterima{rep.partials?.length ? ` (${rep.partials.length}x)` : ''} · tap lanjutkan
+                        </span>
                       ) : outOnly ? (
                         <span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: '#eff6ff', color: '#0366d6' }}>Barang keluar {rep.weightSent} kg · tunggu nota, tap isi terima</span>
                       ) : (
@@ -343,7 +371,7 @@ export default function Deliveries() {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '0.5px solid #d1d1d6', position: 'sticky', top: 0, background: '#f2f2f7', zIndex: 1 }}>
               <button onClick={() => setActive(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8e8e93', padding: 0 }}><X size={22} /></button>
               <p style={{ fontSize: 16, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>Terima Barang</p>
-              <button onClick={saveReceipt} disabled={saving} style={{ background: 'none', border: 'none', cursor: saving ? 'not-allowed' : 'pointer', fontSize: 15, fontWeight: 600, padding: 0, ...FF, color: saved ? '#34c759' : '#007aff', display: 'flex', alignItems: 'center', gap: 4 }}>
+              <button onClick={() => saveReceipt(false)} disabled={saving} style={{ background: 'none', border: 'none', cursor: saving ? 'not-allowed' : 'pointer', fontSize: 15, fontWeight: 600, padding: 0, ...FF, color: saved ? '#34c759' : '#007aff', display: 'flex', alignItems: 'center', gap: 4 }}>
                 {saved ? <><Check size={15} /> Tersimpan</> : saving ? '...' : 'Simpan'}
               </button>
             </div>
@@ -389,7 +417,7 @@ export default function Deliveries() {
                 <p style={{ fontSize: 11.5, color: '#8e8e93', paddingLeft: 6, marginTop: 0, marginBottom: 8 }}>
                   {form.step === 'keluar'
                     ? 'Isi berat barang yang dibawa keluar dari gudang dulu. Nanti balik ke sini untuk isi berat diterima pas nota sudah di tangan.'
-                    : 'Angka Gudang terkunci dari tahap 1 — di sini tinggal isi kolom Terima (sesuai nota). Setelah disimpan, order otomatis jadi Terkirim di Dokumen.'}
+                    : 'Kolom Terima = total diterima sejauh ini (sesuai nota). Kalau barang datang bertahap, isi sebagian lalu "Simpan Partial", nanti tinggal naikin angkanya. Klik "Selesai" kalau sudah lengkap.'}
                 </p>
                 <div style={{ background: 'white', borderRadius: 13, overflow: 'hidden', boxShadow: '0 1px 1px rgba(0,0,0,0.04), 0 0 0 0.5px rgba(0,0,0,0.07)' }}>
                   {activeItems.length === 0 && <div style={{ padding: '18px 16px', textAlign: 'center', color: '#8e8e93', fontSize: 13 }}>SO ini belum ada barang.</div>}
@@ -400,8 +428,13 @@ export default function Deliveries() {
                     return (
                       <div key={i} style={{ padding: '12px 16px', borderBottom: i === activeItems.length - 1 ? 'none' : '0.5px solid #f0f0f0' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
-                          <p style={{ fontSize: 14.5, fontWeight: 500, color: '#1c1c1e', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '70%' }}>{it.name}</p>
-                          <p style={{ fontSize: 11.5, color: '#8e8e93', margin: 0 }}>pesan {it.qty ?? '–'} {it.unit || ''}</p>
+                          <p style={{ fontSize: 14.5, fontWeight: 500, color: '#1c1c1e', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '58%' }}>{it.name}</p>
+                          <p style={{ fontSize: 11.5, color: '#8e8e93', margin: 0 }}>
+                            pesan {it.qty ?? '–'} {it.unit || ''}
+                            {form.step === 'terima' && it.qty != null && !isNaN(r) && (it.qty - r > 0.0001)
+                              ? <span style={{ color: '#b45309', fontWeight: 600 }}> · sisa {+(it.qty - r).toFixed(2)}</span>
+                              : null}
+                          </p>
                         </div>
                         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                           {form.step === 'keluar' ? (
@@ -454,13 +487,28 @@ export default function Deliveries() {
             </div>
 
             <div style={{ padding: '0 16px 16px' }}>
-              <button onClick={saveReceipt} disabled={saving} style={{ width: '100%', padding: '15px', background: saved ? '#28cd41' : (form.step === 'keluar' ? '#007aff' : '#34c759'), border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, transition: 'background 0.2s' }}>
-                {saved ? <><Check size={16} /> Tersimpan!</> : form.step === 'keluar' ? <><Store size={16} /> Simpan Barang Keluar Gudang</> : <><Check size={16} /> Simpan &amp; Konfirmasi Terima</>}
-              </button>
-              {form.step === 'keluar' && (
-                <p style={{ fontSize: 11.5, color: '#8e8e93', textAlign: 'center', margin: '10px 4px 0', lineHeight: 1.5 }}>
-                  Order belum jadi Terkirim sampai kamu isi tab <b>2 · Terima (nota)</b>.
-                </p>
+              {form.step === 'keluar' ? (
+                <>
+                  <button onClick={() => saveReceipt(false)} disabled={saving} style={{ width: '100%', padding: '15px', background: saved ? '#28cd41' : '#007aff', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, transition: 'background 0.2s' }}>
+                    {saved ? <><Check size={16} /> Tersimpan!</> : <><Store size={16} /> Simpan Barang Keluar Gudang</>}
+                  </button>
+                  <p style={{ fontSize: 11.5, color: '#8e8e93', textAlign: 'center', margin: '10px 4px 0', lineHeight: 1.5 }}>
+                    Order belum jadi Terkirim sampai kamu isi tab <b>2 · Terima (nota)</b>.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <button onClick={() => saveReceipt(true)} disabled={saving} style={{ width: '100%', padding: '15px', background: saved ? '#28cd41' : '#34c759', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, transition: 'background 0.2s' }}>
+                    {saved ? <><Check size={16} /> Tersimpan!</> : <><Check size={16} /> Selesai — Barang Lengkap</>}
+                  </button>
+                  <button onClick={() => saveReceipt(false)} disabled={saving} style={{ width: '100%', padding: '13px', marginTop: 10, background: '#fff8e1', border: '1px solid #ffe3a3', borderRadius: 13, color: '#b45309', fontSize: 14.5, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                    <Store size={15} /> Simpan Partial (masih ada sisa)
+                  </button>
+                  <p style={{ fontSize: 11.5, color: '#8e8e93', textAlign: 'center', margin: '10px 4px 0', lineHeight: 1.5 }}>
+                    <b>Selesai</b> = barang lengkap → order jadi Terkirim &amp; bisa di-GR.<br/>
+                    <b>Simpan Partial</b> = baru terima sebagian, bisa dilanjut lagi nanti (berapa kali pun).
+                  </p>
+                </>
               )}
             </div>
             <div style={{ height: 24 }} />
