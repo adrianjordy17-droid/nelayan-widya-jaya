@@ -609,6 +609,7 @@ export default function Documents() {
     const withPrice = type === 'SO' || type === 'Invoice' || type === 'GR'
     const f = {
       ...emptyForm(type),
+      date: sourceDoc.date || todayStr(),   // ikut tanggal dokumen asal (SO/PO) biar laporan konsisten
       clientName: sourceDoc.clientName,
       clientAddress: sourceDoc.clientAddress || '',
       clientPhone: sourceDoc.clientPhone || '',
