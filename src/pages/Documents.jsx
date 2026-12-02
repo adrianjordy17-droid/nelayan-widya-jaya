@@ -512,6 +512,7 @@ export default function Documents() {
   const [showMonthPicker, setShowMonthPicker] = useState(false)
   const [selectedDay, setSelectedDay] = useState('')   // '' = seluruh bulan; 'YYYY-MM-DD' = satu tanggal
   const [receivedRefs, setReceivedRefs] = useState(() => new Set()) // No. SO yang Laporan Terima Barang-nya sudah disubmit
+  const [deleteConfirm, setDeleteConfirm] = useState(null) // dokumen yang akan dihapus
 
   const navigate = useNavigate()
   const createType = form?.type || null
@@ -757,6 +758,14 @@ export default function Documents() {
     setDocs(prev => prev.map(d => d.id === src.id ? { ...d, status: nextStatus } : d))
     const { error } = await supabase.from('documents').update({ status: nextStatus }).eq('id', src.id)
     if (error) console.error('Auto-advance source status failed:', error)
+  }
+
+  async function deleteDoc(id) {
+    const { error } = await supabase.from('documents').delete().eq('id', id)
+    if (error) { alert('Gagal menghapus: ' + error.message); return }
+    setDocs(prev => prev.filter(d => d.id !== id))
+    setDeleteConfirm(null)
+    setDetail(null)
   }
 
   async function save() {
@@ -1393,8 +1402,45 @@ export default function Documents() {
                   <Receipt size={16} /> Buat Invoice
                 </button>
               )}
+
+              {/* Edit (semua jenis, termasuk GR) + Hapus */}
+              {canEdit && !(detail.status === 'draft' || detail.status === 'pending' || (detail.type === 'DO' && detail.status === 'dispatched')) && (
+                <button
+                  onClick={() => openEdit(detail)}
+                  style={{ width: '100%', padding: '14px', background: 'white', border: '1px solid #d1d1d6', borderRadius: 13, color: '#1c1c1e', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF }}
+                >
+                  Edit Dokumen
+                </button>
+              )}
+              {canEdit && (
+                <button
+                  onClick={() => setDeleteConfirm(detail)}
+                  style={{ width: '100%', padding: '14px', background: '#fff0f0', border: '1px solid #ffd6d6', borderRadius: 13, color: '#ff3b30', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                >
+                  <Trash2 size={16} /> Hapus Dokumen
+                </button>
+              )}
             </div>
             <div style={{ height: 40 }} />
+          </div>
+        </div>
+      )}
+
+      {/* Konfirmasi Hapus Dokumen */}
+      {deleteConfirm && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+          <div style={{ background: 'white', borderRadius: 16, overflow: 'hidden', width: '100%', maxWidth: 320, textAlign: 'center', boxShadow: '0 20px 60px rgba(0,0,0,0.2)', ...FF }}>
+            <div style={{ padding: '24px 20px 16px' }}>
+              <div style={{ width: 48, height: 48, borderRadius: '50%', background: '#fff0f0', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px' }}>
+                <Trash2 size={20} color="#ff3b30" />
+              </div>
+              <p style={{ fontSize: 17, fontWeight: 700, color: '#1c1c1e', margin: '0 0 8px' }}>Hapus {deleteConfirm.number}?</p>
+              <p style={{ fontSize: 13.5, color: '#8e8e93', margin: 0, lineHeight: 1.5 }}>Dokumen {deleteConfirm.type} ini akan dihapus permanen dan tidak bisa dikembalikan.</p>
+            </div>
+            <div style={{ borderTop: '1px solid #f0f0f0' }}>
+              <button onClick={() => deleteDoc(deleteConfirm.id)} style={{ display: 'block', width: '100%', padding: '13px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 15, fontWeight: 700, color: '#ff3b30', borderBottom: '1px solid #f0f0f0', ...FF }}>Hapus</button>
+              <button onClick={() => setDeleteConfirm(null)} style={{ display: 'block', width: '100%', padding: '13px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 15, color: '#007aff', ...FF }}>Batal</button>
+            </div>
           </div>
         </div>
       )}
