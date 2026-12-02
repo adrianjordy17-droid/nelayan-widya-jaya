@@ -429,12 +429,7 @@ export default function Deliveries() {
                       <div key={i} style={{ padding: '12px 16px', borderBottom: i === activeItems.length - 1 ? 'none' : '0.5px solid #f0f0f0' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
                           <p style={{ fontSize: 14.5, fontWeight: 500, color: '#1c1c1e', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '58%' }}>{it.name}</p>
-                          <p style={{ fontSize: 11.5, color: '#8e8e93', margin: 0 }}>
-                            pesan {it.qty ?? '–'} {it.unit || ''}
-                            {form.step === 'terima' && it.qty != null && !isNaN(r) && (it.qty - r > 0.0001)
-                              ? <span style={{ color: '#b45309', fontWeight: 600 }}> · sisa {+(it.qty - r).toFixed(2)}</span>
-                              : null}
-                          </p>
+                          <p style={{ fontSize: 11.5, color: '#8e8e93', margin: 0 }}>pesan {it.qty ?? '–'} {it.unit || ''}</p>
                         </div>
                         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                           {form.step === 'keluar' ? (
@@ -459,7 +454,19 @@ export default function Deliveries() {
                             </>
                           )}
                         </div>
-                        {form.step === 'terima' && ch && <div style={{ textAlign: 'right', marginTop: 6 }}><span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: ch.bg, color: ch.col }}>{ch.label} kg</span></div>}
+                        {form.step === 'terima' && (
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 7, gap: 8 }}>
+                            {(() => {
+                              const ordered = it.qty
+                              let label, bg, col
+                              if (isNaN(r) || r <= 0) { label = 'Belum diterima'; bg = '#f2f2f7'; col = '#8e8e93' }
+                              else if (ordered != null && r + 0.0001 < ordered) { label = `Partial · sisa ${+(ordered - r).toFixed(2)} ${it.unit || ''}`; bg = '#fff8e1'; col = '#b45309' }
+                              else { label = 'Lengkap'; bg = '#f0fdf4'; col = '#1b7a5a' }
+                              return <span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: bg, color: col }}>{label}</span>
+                            })()}
+                            {ch && <span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: ch.bg, color: ch.col }}>{ch.label} kg</span>}
+                          </div>
+                        )}
                       </div>
                     )
                   })}
