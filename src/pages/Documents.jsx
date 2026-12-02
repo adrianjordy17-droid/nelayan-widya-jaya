@@ -91,7 +91,7 @@ function recalcForm(f) {
   return { ...f, subtotal: sub, total: sub + tax - (+f.discount || 0) }
 }
 function emptyForm(type) {
-  const withPrice = type === 'SO' || type === 'Invoice'
+  const withPrice = type === 'SO' || type === 'Invoice' || type === 'GR'
   return {
     type, date: todayStr(), status: type === 'DO' ? 'pending' : 'draft',
     clientName: '', clientAddress: '', clientPhone: '', clientPoNumber: '',
@@ -218,6 +218,8 @@ function printDocument(doc) {
       <td style="padding:8px 10px;border-bottom:1px solid #f3f4f6;text-align:right;font-weight:700;color:#059669">${it.receivedQty||'–'}</td>
       <td style="padding:8px 10px;border-bottom:1px solid #f3f4f6">${it.unit}</td>
       <td style="padding:8px 10px;border-bottom:1px solid #f3f4f6;color:${it.condition==='Baik'?'#059669':it.condition==='Cukup'?'#d97706':'#dc2626'};font-weight:600">${it.condition||'–'}</td>
+      <td style="padding:8px 10px;border-bottom:1px solid #f3f4f6;text-align:right">Rp ${(+it.price||0).toLocaleString('id-ID')}</td>
+      <td style="padding:8px 10px;border-bottom:1px solid #f3f4f6;text-align:right;font-weight:600">Rp ${(+it.total||0).toLocaleString('id-ID')}</td>
     </tr>`).join('')
     body = `
       <table style="margin-bottom:20px"><tbody>${meta([
@@ -237,10 +239,15 @@ function printDocument(doc) {
           ${doc.clientAddress ? `<div style="font-size:10pt;color:#6b7280">${doc.clientAddress}</div>` : ''}
         </div>
       </div>
-      <table style="width:100%;border-collapse:collapse;margin-bottom:24px">
-        ${th([{l:'No',a:'center'},{l:'Nama Barang'},{l:'Jml Kirim',a:'right'},{l:'Jml Diterima',a:'right'},{l:'Satuan'},{l:'Kondisi'}])}
+      <table style="width:100%;border-collapse:collapse;margin-bottom:16px">
+        ${th([{l:'No',a:'center'},{l:'Nama Barang'},{l:'Jml Kirim',a:'right'},{l:'Jml Diterima',a:'right'},{l:'Satuan'},{l:'Kondisi'},{l:'Harga',a:'right'},{l:'Total',a:'right'}])}
         <tbody>${rows}</tbody>
       </table>
+      <div style="display:flex;justify-content:flex-end;margin-bottom:24px">
+        <table style="min-width:260px">
+          <tr style="background:${ac}18"><td style="padding:9px 12px;font-weight:700;font-size:11pt;color:${ac};border-top:1.5px solid ${ac}40">TOTAL NILAI</td><td style="padding:9px 12px;text-align:right;font-weight:800;font-size:12pt;color:${ac};border-top:1.5px solid ${ac}40">Rp ${(+doc.total||0).toLocaleString('id-ID')}</td></tr>
+        </table>
+      </div>
       ${notes}
       ${sig({title:'Yang Menyerahkan,',name:doc.createdByName||'',role:'UD. Nelayan Widya Jaya'},{title:'Yang Menerima,',name:'(________________________)',role:doc.clientName})}`
   }
@@ -435,7 +442,7 @@ function dbToDoc(r) {
 
 // ── ItemRow ──
 function ItemRow({ item, type, onChange, onDelete, isLast }) {
-  const withPrice    = type === 'SO' || type === 'Invoice'
+  const withPrice    = type === 'SO' || type === 'Invoice' || type === 'GR'
   const withReceived = type === 'GR'
   return (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '9px 0', borderBottom: isLast ? 'none' : '0.5px solid #f0f0f0', flexWrap: 'wrap' }}>
@@ -599,7 +606,7 @@ export default function Documents() {
   }
 
   function openCreateFrom(type, sourceDoc) {
-    const withPrice = type === 'SO' || type === 'Invoice'
+    const withPrice = type === 'SO' || type === 'Invoice' || type === 'GR'
     const f = {
       ...emptyForm(type),
       clientName: sourceDoc.clientName,
@@ -622,7 +629,7 @@ export default function Documents() {
   }
 
   function openEdit(doc) {
-    const withPrice = doc.type === 'SO' || doc.type === 'Invoice'
+    const withPrice = doc.type === 'SO' || doc.type === 'Invoice' || doc.type === 'GR'
     const f = {
       editId: doc.id,
       type: doc.type, date: doc.date, status: doc.status,
@@ -643,7 +650,7 @@ export default function Documents() {
   function setF(patch) {
     setForm(prev => {
       const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch }
-      return (next.type === 'SO' || next.type === 'Invoice') ? recalcForm(next) : next
+      return (next.type === 'SO' || next.type === 'Invoice' || next.type === 'GR') ? recalcForm(next) : next
     })
   }
 
@@ -654,7 +661,7 @@ export default function Documents() {
     })
   }
   function addItem() {
-    setF(prev => ({ ...prev, items: [...prev.items, blankItem(prev.type === 'SO' || prev.type === 'Invoice')] }))
+    setF(prev => ({ ...prev, items: [...prev.items, blankItem(prev.type === 'SO' || prev.type === 'Invoice' || prev.type === 'GR')] }))
   }
   function deleteItem(idx) {
     setF(prev => ({ ...prev, items: prev.items.filter((_, i) => i !== idx) }))
