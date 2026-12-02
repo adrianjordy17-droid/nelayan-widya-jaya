@@ -21,7 +21,6 @@ const NAV_ITEMS = [
   { path: '/dashboard/profit',      label: 'Laba & Margin',  icon: Wallet,          feature: 'profit' },
   { path: '/dashboard/attendance',  label: 'Absensi',        icon: CalendarCheck,   feature: 'attendance' },
   { path: '/dashboard/employees',   label: 'Karyawan',       icon: Briefcase,       feature: 'settings' },
-  { path: '/dashboard/payroll',     label: 'Gaji Karyawan',  icon: Wallet,          feature: 'payroll' },
   { path: '/dashboard/products',    label: 'Produk & Harga', icon: Tag,             feature: 'products' },
   { path: '/dashboard/settings',    label: 'Pengaturan',     icon: Settings2,       feature: 'settings' },
 ]
@@ -40,7 +39,6 @@ const PAGE_TITLE = {
   '/dashboard/profit':      'Laporan Laba & Margin',
   '/dashboard/attendance':  'Absensi Karyawan',
   '/dashboard/employees':   'Karyawan',
-  '/dashboard/payroll':     'Gaji Karyawan',
   '/dashboard/products':    'Produk & Daftar Harga',
   '/dashboard/settings':    'Pengaturan',
 }
