@@ -37,6 +37,7 @@ export default function Profit() {
 
   const [month, setMonth] = useState(currentYM)
   const [sos, setSos] = useState([])
+  const [grBySo, setGrBySo] = useState({})           // { so_id: total omset diterima dari GR }
   const [finance, setFinance] = useState({})         // { so_id: { modal, pengeluaran, expenses[], retur, returItems[] } }
   const [loading, setLoading] = useState(true)
   const [expEdit, setExpEdit] = useState(null)       // { id, name } editor pengeluaran
@@ -53,14 +54,34 @@ export default function Profit() {
     setLoading(true)
     const { data } = await supabase
       .from('documents')
-      .select('id,date,client_name,number,status,total,items')
-      .eq('type', 'SO')
+      .select('id,type,date,client_name,number,ref_number,status,total,items')
+      .in('type', ['SO', 'DO', 'GR'])
       .gte('date', monthStart).lt('date', monthEnd)
       .order('date', { ascending: false })
-    const list = (data || [])
-      .filter(d => d.status !== 'cancelled')
+    const all = (data || []).filter(d => d.status !== 'cancelled')
+    const list = all
+      .filter(d => d.type === 'SO')
       .map(d => ({ id: d.id, date: (d.date || '').slice(0, 10), clientName: (d.client_name || '').trim() || 'Tanpa Nama', number: d.number || '', omset: docTotal(d), items: Array.isArray(d.items) ? d.items : [] }))
     setSos(list)
+
+    // ── Omset diterima: telusuri tiap GR balik ke SO asalnya (GR→DO→SO lewat ref_number) ──
+    const byNumber = {}
+    all.forEach(d => { if (d.number) byNumber[d.number] = d })
+    const numToSoId = {}
+    list.forEach(s => { if (s.number) numToSoId[s.number] = s.id })
+    const rootSoNumber = (doc, depth = 0) => {
+      if (!doc || depth > 6) return null
+      if (doc.type === 'SO') return doc.number
+      if (!doc.ref_number) return null
+      return rootSoNumber(byNumber[doc.ref_number], depth + 1)
+    }
+    const grMap = {}
+    all.filter(d => d.type === 'GR').forEach(gr => {
+      const soNo = rootSoNumber(gr)
+      const soId = soNo ? numToSoId[soNo] : null
+      if (soId) grMap[soId] = (grMap[soId] || 0) + docTotal(gr)
+    })
+    setGrBySo(grMap)
 
     const ids = list.map(s => s.id)
     const fmap = {}
@@ -131,18 +152,21 @@ export default function Profit() {
     const modal = Number(f?.modal) || 0
     const peng = pengOf(f)
     const retur = returOf(f)
-    const laba = s.omset - retur - modal - peng
-    const margin = s.omset ? laba / s.omset * 100 : 0
-    return { ...s, modal, peng, retur, laba, margin, expCount: (f?.expenses || []).length, retCount: (f?.returItems || []).length }
-  }), [sos, finance])
+    const omsetGR = grBySo[s.id] || 0
+    const hasGR = omsetGR > 0
+    const basis = hasGR ? omsetGR : s.omset   // pakai omset diterima (GR) kalau barang sudah di-GR, kalau belum pakai omset PO
+    const laba = basis - retur - modal - peng
+    const margin = basis ? laba / basis * 100 : 0
+    return { ...s, modal, peng, retur, omsetGR, hasGR, basis, laba, margin, expCount: (f?.expenses || []).length, retCount: (f?.returItems || []).length }
+  }), [sos, finance, grBySo])
 
-  const tot = rows.reduce((a, r) => ({ omset: a.omset + r.omset, retur: a.retur + r.retur, modal: a.modal + r.modal, peng: a.peng + r.peng, laba: a.laba + r.laba }), { omset: 0, retur: 0, modal: 0, peng: 0, laba: 0 })
-  const netOmset = tot.omset - tot.retur
-  const totMargin = tot.omset ? tot.laba / tot.omset * 100 : 0
+  const tot = rows.reduce((a, r) => ({ omset: a.omset + r.omset, omsetGR: a.omsetGR + r.omsetGR, basis: a.basis + r.basis, retur: a.retur + r.retur, modal: a.modal + r.modal, peng: a.peng + r.peng, laba: a.laba + r.laba }), { omset: 0, omsetGR: 0, basis: 0, retur: 0, modal: 0, peng: 0, laba: 0 })
+  const netOmset = tot.basis - tot.retur
+  const totMargin = tot.basis ? tot.laba / tot.basis * 100 : 0
 
   const perVendor = useMemo(() => {
     const m = {}
-    rows.forEach(r => { if (!m[r.clientName]) m[r.clientName] = { name: r.clientName, omset: 0, retur: 0, laba: 0, count: 0 }; m[r.clientName].omset += r.omset; m[r.clientName].retur += r.retur; m[r.clientName].laba += r.laba; m[r.clientName].count += 1 })
+    rows.forEach(r => { if (!m[r.clientName]) m[r.clientName] = { name: r.clientName, omset: 0, omsetGR: 0, retur: 0, laba: 0, count: 0 }; m[r.clientName].omset += r.omset; m[r.clientName].omsetGR += r.omsetGR; m[r.clientName].retur += r.retur; m[r.clientName].laba += r.laba; m[r.clientName].count += 1 })
     return Object.values(m).sort((a, b) => b.omset - a.omset)
   }, [rows])
 
@@ -157,7 +181,8 @@ export default function Profit() {
   }
 
   const summary = [
-    { label: 'Omset', value: fmtRpShort(tot.omset), color: '#007AFF' },
+    { label: 'Omset PO', value: fmtRpShort(tot.omset), color: '#007AFF' },
+    { label: 'Diterima (GR)', value: fmtRpShort(tot.omsetGR), color: '#0EA5E9' },
     { label: 'Retur', value: fmtRpShort(tot.retur), color: '#AF52DE' },
     { label: 'Modal', value: fmtRpShort(tot.modal), color: '#FF9500' },
     { label: 'Pengeluaran', value: fmtRpShort(tot.peng), color: '#FF3B30' },
@@ -169,7 +194,7 @@ export default function Profit() {
 
       <div style={{ marginBottom: 16 }}>
         <h1 style={{ fontSize: 22, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>Laporan Laba &amp; Margin</h1>
-        <p style={{ fontSize: 13, color: '#8e8e93', margin: '4px 0 0' }}>Omset per vendor (SO) + retur, modal &amp; pengeluaran → laba &amp; margin per vendor. Khusus owner.</p>
+        <p style={{ fontSize: 13, color: '#8e8e93', margin: '4px 0 0' }}>Laba pakai omset <b>diterima (GR)</b> bila barang sudah di-GR, kalau belum pakai omset PO. Dikurangi retur, modal &amp; pengeluaran per vendor. Khusus owner.</p>
       </div>
 
       <div style={{ ...card, marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '11px 16px' }}>
@@ -200,19 +225,19 @@ export default function Profit() {
 
       <div style={{ ...card, padding: 0, overflow: 'hidden', marginBottom: 16 }}>
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 840 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 960 }}>
             <thead>
               <tr style={{ background: '#f8fafc', borderBottom: '1px solid #f0f0f0' }}>
-                {['Vendor', 'Omset', 'Retur', 'Modal', 'Pengeluaran', 'Laba', 'Margin'].map((h, i) => (
+                {['Vendor', 'Omset PO', 'Diterima (GR)', 'Retur', 'Modal', 'Pengeluaran', 'Laba', 'Margin'].map((h, i) => (
                   <th key={h} style={{ padding: '11px 14px', fontSize: 10.5, fontWeight: 600, color: '#8e8e93', textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: i === 0 ? 'left' : 'right', whiteSpace: 'nowrap' }}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={7} style={{ padding: '30px', textAlign: 'center', color: '#c7c7cc', fontSize: 13 }}>Memuat…</td></tr>
+                <tr><td colSpan={8} style={{ padding: '30px', textAlign: 'center', color: '#c7c7cc', fontSize: 13 }}>Memuat…</td></tr>
               ) : rows.length === 0 ? (
-                <tr><td colSpan={7} style={{ padding: '40px 20px', textAlign: 'center', color: '#c7c7cc', fontSize: 13 }}>Belum ada SO di {fmtMonth(month)}.</td></tr>
+                <tr><td colSpan={8} style={{ padding: '40px 20px', textAlign: 'center', color: '#c7c7cc', fontSize: 13 }}>Belum ada SO di {fmtMonth(month)}.</td></tr>
               ) : rows.map((r, idx) => (
                 <tr key={r.id} style={{ borderBottom: idx < rows.length - 1 ? '1px solid #f6f6f6' : 'none' }}>
                   <td style={{ padding: '10px 14px', minWidth: 150 }}>
@@ -220,6 +245,11 @@ export default function Profit() {
                     <div style={{ fontSize: 11, color: '#aeaeb2' }}>{r.number ? r.number + ' · ' : ''}{fmtTgl(r.date)}</div>
                   </td>
                   <td style={{ padding: '10px 14px', textAlign: 'right', fontSize: 13, fontWeight: 600, color: '#1c1c1e', whiteSpace: 'nowrap' }}>{fmtRp(r.omset)}</td>
+                  <td style={{ padding: '10px 14px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    {r.hasGR
+                      ? <span style={{ fontSize: 13, fontWeight: 700, color: '#0EA5E9' }}>{fmtRp(r.omsetGR)}</span>
+                      : <span style={{ fontSize: 11, color: '#c7c7cc' }}>belum GR</span>}
+                  </td>
                   <td style={{ padding: '8px 10px', width: 132 }}>
                     <CostCell total={r.retur} count={r.retCount} color="#AF52DE" onClick={() => openRetur(r)} />
                   </td>
@@ -240,6 +270,7 @@ export default function Profit() {
                 <tr style={{ borderTop: '2px solid #1c1c1e', background: '#fafafa' }}>
                   <td style={{ padding: '12px 14px', fontSize: 13, fontWeight: 700, color: '#1c1c1e' }}>Total ({rows.length} SO)</td>
                   <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: 13, fontWeight: 700, color: '#1c1c1e', whiteSpace: 'nowrap' }}>{fmtRp(tot.omset)}</td>
+                  <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: 13, fontWeight: 700, color: '#0EA5E9', whiteSpace: 'nowrap' }}>{fmtRp(tot.omsetGR)}</td>
                   <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: 13, fontWeight: 700, color: '#AF52DE', whiteSpace: 'nowrap' }}>{fmtRp(tot.retur)}</td>
                   <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: 13, fontWeight: 700, color: '#FF9500', whiteSpace: 'nowrap' }}>{fmtRp(tot.modal)}</td>
                   <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: 13, fontWeight: 700, color: '#FF3B30', whiteSpace: 'nowrap' }}>{fmtRp(tot.peng)}</td>
@@ -261,7 +292,7 @@ export default function Profit() {
               <div key={v.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 0', borderBottom: i < perVendor.length - 1 ? '1px solid #f6f6f6' : 'none' }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 13, fontWeight: 600, color: '#1c1c1e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.name}</div>
-                  <div style={{ fontSize: 11, color: '#aeaeb2' }}>{v.count} SO · omset {fmtRpShort(v.omset)}{v.retur > 0 ? ` · retur ${fmtRpShort(v.retur)}` : ''}</div>
+                  <div style={{ fontSize: 11, color: '#aeaeb2' }}>{v.count} SO · PO {fmtRpShort(v.omset)}{v.omsetGR > 0 ? ` · diterima ${fmtRpShort(v.omsetGR)}` : ''}{v.retur > 0 ? ` · retur ${fmtRpShort(v.retur)}` : ''}</div>
                 </div>
                 <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: 12 }}>
                   <div style={{ fontSize: 13, fontWeight: 700, color: v.laba >= 0 ? '#34C759' : '#FF3B30' }}>{fmtRp(v.laba)}</div>
@@ -274,7 +305,7 @@ export default function Profit() {
       )}
 
       <p style={{ fontSize: 11.5, color: '#aeaeb2', textAlign: 'center', marginBottom: 30 }}>
-        Laba = Omset − Retur − Modal − Pengeluaran per vendor. Klik kolom Retur / Pengeluaran (ikon +) untuk rincian.
+        Laba = Omset (diterima/GR bila ada, kalau belum pakai PO) − Retur − Modal − Pengeluaran per vendor. Klik kolom Retur / Pengeluaran (ikon +) untuk rincian.
       </p>
 
       {/* ── MODAL: Rincian Pengeluaran ── */}
