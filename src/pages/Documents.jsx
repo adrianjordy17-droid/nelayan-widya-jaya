@@ -731,7 +731,7 @@ export default function Documents() {
     const doNumber = await getNextNumber('DO')
     const doDoc = {
       id: doId, number: doNumber,
-      type: 'DO', date: soDoc.date, status: 'pending',
+      type: 'DO', date: soDoc.date, status: 'dispatched',
       clientName: soDoc.clientName, clientAddress: soDoc.clientAddress || '',
       clientPhone: soDoc.clientPhone || '', clientPoNumber: soDoc.clientPoNumber || '',
       refNumber: soDoc.number, driverName: '', vehicle: '',
@@ -744,7 +744,7 @@ export default function Documents() {
     }
     setDocs(prev => [doDoc, ...prev.filter(d => !(d.type === 'SO' && d.id === soDoc.id))])
     const { error } = await supabase.from('documents').insert({
-      id: doId, number: doNumber, type: 'DO', date: doDoc.date, status: 'pending',
+      id: doId, number: doNumber, type: 'DO', date: doDoc.date, status: 'dispatched',
       client_name: doDoc.clientName, client_address: doDoc.clientAddress || null,
       client_phone: doDoc.clientPhone || null,
       ref_number: soDoc.number, driver_name: null, vehicle: null,
@@ -1361,12 +1361,12 @@ export default function Documents() {
               )}
 
               {/* Action Buttons */}
-              {canEdit && (detail.status === 'draft' || detail.status === 'pending' || (detail.type === 'DO' && detail.status === 'dispatched')) && (
+              {canEdit && (detail.status === 'draft' || detail.status === 'pending') && (
                 <button
                   onClick={() => openEdit(detail)}
                   style={{ width: '100%', padding: '15px', background: '#1c1c1e', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                 >
-                  {detail.type === 'DO' && detail.status === 'dispatched' ? 'Ganti Driver' : (detail.type === 'DO' && detail.status === 'pending') ? 'Tugaskan Driver & Kirim' : 'Edit / Konfirmasi'}
+                  {(detail.type === 'DO' && detail.status === 'pending') ? 'Tugaskan Driver & Kirim' : 'Edit / Konfirmasi'}
                 </button>
               )}
               {isStaff && detail.type === 'DO' && detail.status === 'dispatched' && (
