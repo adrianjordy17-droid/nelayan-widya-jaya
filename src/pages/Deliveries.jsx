@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Camera, Check, X, Truck, Calendar, Package, Store, FileText, ChevronLeft, ChevronRight, CheckCircle2, History } from 'lucide-react'
+import { Camera, Check, X, Truck, Calendar, Package, Store, FileText, ChevronLeft, ChevronRight, CheckCircle2 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
 
@@ -157,6 +157,21 @@ export default function Deliveries() {
         await supabase.from('delivery_reports').insert(row)
       }
 
+      // Begitu Laporan Terima Barang terisi (ada berat diterima), tandai SO + DO terkait jadi "Terkirim" di Dokumen.
+      // Tidak menurunkan status yang sudah lebih maju (GR/Invoice/dibayar).
+      if (anyRecv) {
+        const done = ['delivered', 'received', 'paid', 'cancelled']
+        if (active.status && !done.includes(active.status)) {
+          await supabase.from('documents').update({ status: 'delivered' }).eq('id', active.id)
+          setSos(prev => prev.map(s => s.id === active.id ? { ...s, status: 'delivered' } : s))
+        }
+        if (active.number) {
+          await supabase.from('documents').update({ status: 'delivered' })
+            .eq('type', 'DO').eq('ref_number', active.number)
+            .not('status', 'in', '("delivered","received","paid","cancelled")')
+        }
+      }
+
       const mapped = mapReport(row)
       setReports(prev => { const others = prev.filter(r => r.id !== id); return [mapped, ...others] })
       setSaved(true)
@@ -270,7 +285,7 @@ export default function Deliveries() {
       {view === 'history' && (
         receivedReports.length === 0 ? (
           <div style={{ background: 'white', borderRadius: 13, boxShadow: '0 1px 1px rgba(0,0,0,0.04), 0 0 0 0.5px rgba(0,0,0,0.07)', padding: '48px 24px', textAlign: 'center' }}>
-            <History size={36} color="#c7c7cc" style={{ margin: '0 auto 12px', display: 'block' }} />
+            <Calendar size={36} color="#c7c7cc" style={{ margin: '0 auto 12px', display: 'block' }} />
             <p style={{ color: '#8e8e93', fontSize: 15, margin: 0 }}>Belum ada data terima barang</p>
             <p style={{ color: '#c7c7cc', fontSize: 13, marginTop: 4 }}>Data yang sudah diisi akan muncul &amp; terlacak di sini per bulan</p>
           </div>
