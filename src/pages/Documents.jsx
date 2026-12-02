@@ -1366,7 +1366,7 @@ export default function Documents() {
                   onClick={() => openEdit(detail)}
                   style={{ width: '100%', padding: '15px', background: '#1c1c1e', border: 'none', borderRadius: 13, color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                 >
-                  {detail.type === 'DO' && detail.status === 'dispatched' ? 'Ganti Driver' : detail.status === 'pending' ? 'Tugaskan Driver & Kirim' : 'Edit / Konfirmasi'}
+                  {detail.type === 'DO' && detail.status === 'dispatched' ? 'Ganti Driver' : (detail.type === 'DO' && detail.status === 'pending') ? 'Tugaskan Driver & Kirim' : 'Edit / Konfirmasi'}
                 </button>
               )}
               {isStaff && detail.type === 'DO' && detail.status === 'dispatched' && (
@@ -1411,8 +1411,12 @@ export default function Documents() {
                 </button>
               )}
 
-              {/* Edit (semua jenis, termasuk GR) + Hapus */}
-              {canEdit && !(detail.status === 'draft' || detail.status === 'pending' || (detail.type === 'DO' && detail.status === 'dispatched')) && (
+              {/* Edit Dokumen (perbaiki kalau salah, tanpa hapus) — selalu tersedia untuk DO menunggu/dikirim,
+                  dan untuk semua dokumen yang tombol utamanya bukan edit */}
+              {canEdit && detail.status !== 'cancelled' && (
+                !(detail.status === 'draft' || detail.status === 'pending' || (detail.type === 'DO' && detail.status === 'dispatched'))
+                || (detail.type === 'DO' && (detail.status === 'pending' || detail.status === 'dispatched'))
+              ) && (
                 <button
                   onClick={() => openEdit(detail)}
                   style={{ width: '100%', padding: '14px', background: 'white', border: '1px solid #d1d1d6', borderRadius: 13, color: '#1c1c1e', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF }}
