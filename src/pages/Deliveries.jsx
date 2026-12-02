@@ -389,7 +389,7 @@ export default function Deliveries() {
                 <p style={{ fontSize: 11.5, color: '#8e8e93', paddingLeft: 6, marginTop: 0, marginBottom: 8 }}>
                   {form.step === 'keluar'
                     ? 'Isi berat barang yang dibawa keluar dari gudang dulu. Nanti balik ke sini untuk isi berat diterima pas nota sudah di tangan.'
-                    : 'Isi berat yang benar-benar diterima (sesuai nota). Setelah disimpan, order otomatis jadi Terkirim di Dokumen.'}
+                    : 'Angka Gudang terkunci dari tahap 1 — di sini tinggal isi kolom Terima (sesuai nota). Setelah disimpan, order otomatis jadi Terkirim di Dokumen.'}
                 </p>
                 <div style={{ background: 'white', borderRadius: 13, overflow: 'hidden', boxShadow: '0 1px 1px rgba(0,0,0,0.04), 0 0 0 0.5px rgba(0,0,0,0.07)' }}>
                   {activeItems.length === 0 && <div style={{ padding: '18px 16px', textAlign: 'center', color: '#8e8e93', fontSize: 13 }}>SO ini belum ada barang.</div>}
@@ -404,17 +404,26 @@ export default function Deliveries() {
                           <p style={{ fontSize: 11.5, color: '#8e8e93', margin: 0 }}>pesan {it.qty ?? '–'} {it.unit || ''}</p>
                         </div>
                         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                          <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, background: '#f7f8fa', borderRadius: 9, padding: '6px 10px' }}>
-                            <span style={{ fontSize: 11, color: '#8e8e93', fontWeight: 600 }}>Gudang</span>
-                            <input type="number" step="0.1" min="0" value={form.sent[i] ?? ''} onChange={e => setForm(f => ({ ...f, sent: { ...f.sent, [i]: e.target.value } }))} placeholder="0.0" style={{ flex: 1, border: 'none', outline: 'none', textAlign: 'right', fontSize: 15, color: '#1c1c1e', background: 'transparent', fontFamily: 'inherit', minWidth: 0 }} />
-                            <span style={{ fontSize: 12, color: '#8e8e93' }}>kg</span>
-                          </div>
-                          {form.step === 'terima' && (
-                            <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, background: '#f0fdf4', borderRadius: 9, padding: '6px 10px' }}>
-                              <span style={{ fontSize: 11, color: '#1b7a5a', fontWeight: 600 }}>Terima</span>
-                              <input type="number" step="0.1" min="0" value={form.received[i] ?? ''} onChange={e => setForm(f => ({ ...f, received: { ...f.received, [i]: e.target.value } }))} placeholder="0.0" style={{ flex: 1, border: 'none', outline: 'none', textAlign: 'right', fontSize: 15, color: '#1c1c1e', background: 'transparent', fontFamily: 'inherit', minWidth: 0 }} />
+                          {form.step === 'keluar' ? (
+                            <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, background: '#f7f8fa', borderRadius: 9, padding: '6px 10px' }}>
+                              <span style={{ fontSize: 11, color: '#8e8e93', fontWeight: 600 }}>Gudang</span>
+                              <input type="number" step="0.1" min="0" value={form.sent[i] ?? ''} onChange={e => setForm(f => ({ ...f, sent: { ...f.sent, [i]: e.target.value } }))} placeholder="0.0" style={{ flex: 1, border: 'none', outline: 'none', textAlign: 'right', fontSize: 15, color: '#1c1c1e', background: 'transparent', fontFamily: 'inherit', minWidth: 0 }} />
                               <span style={{ fontSize: 12, color: '#8e8e93' }}>kg</span>
                             </div>
+                          ) : (
+                            <>
+                              {/* Gudang: terkunci, nilainya dari tahap 1 */}
+                              <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 5, background: '#f2f2f7', borderRadius: 9, padding: '7px 10px' }}>
+                                <span style={{ fontSize: 11, color: '#8e8e93', fontWeight: 600 }}>Gudang</span>
+                                <span style={{ fontSize: 14.5, fontWeight: 700, color: isNaN(s) ? '#c7c7cc' : '#1c1c1e' }}>{isNaN(s) ? '–' : s}</span>
+                                <span style={{ fontSize: 11.5, color: '#8e8e93' }}>kg</span>
+                              </div>
+                              <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, background: '#f0fdf4', borderRadius: 9, padding: '7px 12px', border: '1px solid #c9f0d6' }}>
+                                <span style={{ fontSize: 11, color: '#1b7a5a', fontWeight: 600 }}>Terima</span>
+                                <input type="number" step="0.1" min="0" value={form.received[i] ?? ''} onChange={e => setForm(f => ({ ...f, received: { ...f.received, [i]: e.target.value } }))} placeholder="0.0" style={{ flex: 1, border: 'none', outline: 'none', textAlign: 'right', fontSize: 16, fontWeight: 600, color: '#1c1c1e', background: 'transparent', fontFamily: 'inherit', minWidth: 0 }} />
+                                <span style={{ fontSize: 12, color: '#8e8e93' }}>kg</span>
+                              </div>
+                            </>
                           )}
                         </div>
                         {form.step === 'terima' && ch && <div style={{ textAlign: 'right', marginTop: 6 }}><span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: ch.bg, color: ch.col }}>{ch.label} kg</span></div>}
