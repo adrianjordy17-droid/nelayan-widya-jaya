@@ -19,6 +19,38 @@ const DED_TYPES = [
 ]
 const typeLabel = k => (DED_TYPES.find(t => t.key === k) || { label: k }).label
 const typeColor = k => (DED_TYPES.find(t => t.key === k) || { color: '#64748b' }).color
+const TENOR_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]   // SP Pinjaman bisa dicicil 1x–10x
+const MONTHS_ID = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des']
+// Periode gajian = bulan dari tanggal 15 terakhir (gajian tiap tanggal 15)
+function payrollPeriod(d = new Date()) {
+  const y = d.getFullYear(), m = d.getMonth()
+  if (d.getDate() >= 15) return `${y}-${String(m + 1).padStart(2, '0')}`
+  const pd = new Date(y, m - 1, 1)
+  return `${pd.getFullYear()}-${String(pd.getMonth() + 1).padStart(2, '0')}`
+}
+function periodDiff(startYM, nowYM) {   // jumlah periode dari start s/d now (inklusif)
+  if (!startYM || !nowYM) return 0
+  const [sy, sm] = startYM.split('-').map(Number)
+  const [ny, nm] = nowYM.split('-').map(Number)
+  return (ny - sy) * 12 + (nm - sm) + 1
+}
+function fmtPeriod(ym) { if (!ym) return ''; const [y, m] = ym.split('-').map(Number); return `${MONTHS_ID[m - 1]} ${y}` }
+// Info cicilan SP Pinjaman untuk periode gajian berjalan
+function loanInfo(x, nowYM) {
+  const amt = Number(x.amount) || 0
+  const tenor = Math.min(10, Math.max(1, Number(x.tenor) || 1))
+  const start = x.startPeriod || nowYM
+  const raw = periodDiff(start, nowYM)
+  const within = raw >= 1 && raw <= tenor
+  const paid = Math.min(Math.max(raw, 0), tenor)   // cicilan yang sudah/ sedang dipotong
+  const perMonth = amt / tenor
+  return { amt, tenor, start, perMonth, within, paid, sisa: Math.max(0, tenor - paid), thisMonth: within ? perMonth : 0, lunas: paid >= tenor && !within }
+}
+// Potongan yang kena di periode gajian ini: pinjaman = cicilan bulan ini (0 kalau belum mulai / sudah lunas), lainnya penuh
+function dedMonthly(x, nowYM) {
+  if (x.type === 'pinjaman') return loanInfo(x, nowYM).thisMonth
+  return Number(x.amount) || 0
+}
 function fmtRp(n) { return 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID') }
 
 const inputStyle = {
@@ -50,6 +82,7 @@ export default function Employees() {
   const [gajiVal, setGajiVal]     = useState('')
   const [dedRows, setDedRows]     = useState([])   // draft potongan
   const [savingGaji, setSavingGaji] = useState(false)
+  const nowYM = payrollPeriod()   // periode gajian berjalan (tanggal 15)
 
   useEffect(() => { loadEmployees() }, [])
 
@@ -60,24 +93,24 @@ export default function Employees() {
       .select('id, name, jabatan, phone, role, active, gaji, created_at')
       .order('name')
     setEmployees(data || [])
-    const { data: ded } = await supabase.from('employee_deductions').select('id,employee_id,type,amount,note')
+    const { data: ded } = await supabase.from('employee_deductions').select('id,employee_id,type,amount,note,tenor,start_period')
     const map = {}
-    ;(ded || []).forEach(r => { (map[r.employee_id] = map[r.employee_id] || []).push({ type: r.type, amount: Number(r.amount) || 0, note: r.note || '' }) })
+    ;(ded || []).forEach(r => { (map[r.employee_id] = map[r.employee_id] || []).push({ type: r.type, amount: Number(r.amount) || 0, note: r.note || '', tenor: Number(r.tenor) || 1, startPeriod: r.start_period || '' }) })
     setDedByEmp(map)
     setLoading(false)
   }
 
-  function potonganOf(id) { return (dedByEmp[id] || []).reduce((a, x) => a + (Number(x.amount) || 0), 0) }
+  function potonganOf(id) { return (dedByEmp[id] || []).reduce((a, x) => a + dedMonthly(x, nowYM), 0) }
 
   function openGaji(emp) {
     setGajiVal(emp.gaji != null ? String(emp.gaji) : '')
-    setDedRows((dedByEmp[emp.id] || []).map(x => ({ type: x.type, amount: x.amount != null ? String(x.amount) : '', note: x.note || '' })))
+    setDedRows((dedByEmp[emp.id] || []).map(x => ({ type: x.type, amount: x.amount != null ? String(x.amount) : '', note: x.note || '', tenor: Number(x.tenor) || 1, startPeriod: x.startPeriod || nowYM })))
     setGajiModal(emp)
   }
-  function dedAdd(type) { setDedRows(r => [...r, { type: type || 'kasbon', amount: '', note: '' }]) }
+  function dedAdd(type) { setDedRows(r => [...r, { type: type || 'kasbon', amount: '', note: '', tenor: 1, startPeriod: nowYM }]) }
   function dedSet(i, f, v) { setDedRows(r => r.map((x, k) => k === i ? { ...x, [f]: v } : x)) }
   function dedDel(i) { setDedRows(r => r.filter((_, k) => k !== i)) }
-  const dedPotongan = dedRows.reduce((a, x) => a + (Number(x.amount) || 0), 0)
+  const dedPotongan = dedRows.reduce((a, x) => a + dedMonthly(x, nowYM), 0)   // total potongan periode gajian ini (cicilan pinjaman = jatah bulan ini)
   const dedBersih = (Number(gajiVal) || 0) - dedPotongan
 
   async function saveGaji() {
@@ -85,10 +118,16 @@ export default function Employees() {
     setSavingGaji(true)
     try {
       const gaji = Number(gajiVal) || 0
-      const cleaned = dedRows.map(x => ({ type: x.type, amount: Number(x.amount) || 0, note: (x.note || '').trim() })).filter(x => x.amount || x.note)
+      const cleaned = dedRows.map(x => ({
+        type: x.type,
+        amount: Number(x.amount) || 0,
+        note: (x.note || '').trim(),
+        tenor: x.type === 'pinjaman' ? Math.min(10, Math.max(1, Number(x.tenor) || 1)) : 1,
+        startPeriod: x.type === 'pinjaman' ? (x.startPeriod || nowYM) : null,
+      })).filter(x => x.amount || x.note)
       await supabase.from('employees').update({ gaji }).eq('id', gajiModal.id)
       await supabase.from('employee_deductions').delete().eq('employee_id', gajiModal.id)
-      if (cleaned.length) await supabase.from('employee_deductions').insert(cleaned.map(x => ({ employee_id: gajiModal.id, type: x.type, amount: x.amount, note: x.note || null })))
+      if (cleaned.length) await supabase.from('employee_deductions').insert(cleaned.map(x => ({ employee_id: gajiModal.id, type: x.type, amount: x.amount, note: x.note || null, tenor: x.tenor, start_period: x.startPeriod })))
       setEmployees(es => es.map(e => e.id === gajiModal.id ? { ...e, gaji } : e))
       setDedByEmp(m => ({ ...m, [gajiModal.id]: cleaned }))
       setGajiModal(null)
@@ -366,20 +405,48 @@ export default function Employees() {
                 <p style={{ fontSize: 11.5, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', paddingLeft: 4, marginBottom: 8 }}>Potongan</p>
                 <div style={{ background: 'white', borderRadius: 14, padding: '12px 14px', boxShadow: '0 1px 3px rgba(15,23,42,0.06)' }}>
                   {dedRows.length === 0 && <p style={{ fontSize: 13, color: '#cbd5e1', margin: '0 0 10px', textAlign: 'center' }}>Belum ada potongan</p>}
-                  {dedRows.map((x, i) => (
+                  {dedRows.map((x, i) => {
+                    const isLoan = x.type === 'pinjaman'
+                    const info = isLoan ? loanInfo({ ...x, startPeriod: x.startPeriod || nowYM }, nowYM) : null
+                    return (
                     <div key={i} style={{ border: '1px solid #f1f5f9', borderRadius: 11, padding: 10, marginBottom: 8, position: 'relative' }}>
                       <button onClick={() => dedDel(i)} style={{ position: 'absolute', top: 7, right: 7, background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: 2, display: 'flex' }}><Trash2 size={14} /></button>
                       <div style={{ display: 'flex', gap: 8, marginBottom: 8, paddingRight: 22 }}>
                         <select value={x.type} onChange={e => dedSet(i, 'type', e.target.value)} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '7px 8px', fontSize: 13, fontFamily: 'inherit', color: typeColor(x.type), fontWeight: 600 }}>
                           {DED_TYPES.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
                         </select>
-                        <input value={x.amount} onChange={e => dedSet(i, 'amount', e.target.value)} type="number" min="0" placeholder="Nominal"
+                        <input value={x.amount} onChange={e => dedSet(i, 'amount', e.target.value)} type="number" min="0" placeholder={isLoan ? 'Total pinjaman' : 'Nominal'}
                           style={{ flex: 1, border: '1px solid #e2e8f0', borderRadius: 8, padding: '7px 10px', fontSize: 13.5, textAlign: 'right', outline: 'none', fontFamily: 'inherit', color: '#0f172a' }} />
                       </div>
+                      {isLoan && (
+                        <>
+                          <div style={{ display: 'flex', gap: 8, marginBottom: 8, alignItems: 'center' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                              <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>Cicilan</span>
+                              <select value={x.tenor} onChange={e => dedSet(i, 'tenor', Number(e.target.value))} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '7px 8px', fontSize: 13, fontFamily: 'inherit', color: '#6366f1', fontWeight: 700 }}>
+                                {TENOR_OPTIONS.map(t => <option key={t} value={t}>{t}x</option>)}
+                              </select>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flex: 1 }}>
+                              <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>Mulai</span>
+                              <input type="month" value={x.startPeriod || nowYM} onChange={e => dedSet(i, 'startPeriod', e.target.value)}
+                                style={{ flex: 1, border: '1px solid #e2e8f0', borderRadius: 8, padding: '6px 8px', fontSize: 12.5, fontFamily: 'inherit', color: '#0f172a', minWidth: 0 }} />
+                            </div>
+                          </div>
+                          {info && (Number(x.amount) > 0) && (
+                            <div style={{ background: info.lunas ? '#f0fdf4' : '#eef2ff', borderRadius: 8, padding: '7px 10px', marginBottom: 8, fontSize: 11.5, color: info.lunas ? '#16a34a' : '#4f46e5', fontWeight: 600, lineHeight: 1.5 }}>
+                              {info.lunas
+                                ? `Lunas · ${info.tenor}x @ ${fmtRp(info.perMonth)}`
+                                : `Potong ${fmtRp(info.perMonth)}/bln · cicilan ke-${info.paid} dari ${info.tenor} (${fmtPeriod(nowYM)}) · sisa ${info.sisa}x`}
+                            </div>
+                          )}
+                        </>
+                      )}
                       <input value={x.note} onChange={e => dedSet(i, 'note', e.target.value)} placeholder="Keterangan (opsional)"
                         style={{ width: '100%', border: '1px solid #e2e8f0', borderRadius: 8, padding: '7px 10px', fontSize: 13, outline: 'none', fontFamily: 'inherit', color: '#0f172a', boxSizing: 'border-box' }} />
                     </div>
-                  ))}
+                    )
+                  })}
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                     {DED_TYPES.map(t => (
                       <button key={t.key} onClick={() => dedAdd(t.key)} style={{ display: 'flex', alignItems: 'center', gap: 4, background: t.color + '18', color: t.color, border: 'none', borderRadius: 9, padding: '8px 12px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
@@ -393,11 +460,11 @@ export default function Employees() {
               {/* Ringkasan */}
               <div style={{ background: 'white', borderRadius: 14, padding: '14px 16px', boxShadow: '0 1px 3px rgba(15,23,42,0.06)' }}>
                 {DED_TYPES.map(t => {
-                  const sub = dedRows.filter(r => r.type === t.key).reduce((a, r) => a + (Number(r.amount) || 0), 0)
+                  const sub = dedRows.filter(r => r.type === t.key).reduce((a, r) => a + dedMonthly(r, nowYM), 0)
                   if (!sub) return null
                   return (
                     <div key={t.key} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', fontSize: 13 }}>
-                      <span style={{ color: '#94a3b8' }}>{t.label}</span>
+                      <span style={{ color: '#94a3b8' }}>{t.label}{t.key === 'pinjaman' ? ' (cicilan bln ini)' : ''}</span>
                       <span style={{ color: t.color, fontWeight: 600 }}>− {fmtRp(sub)}</span>
                     </div>
                   )
