@@ -437,7 +437,7 @@ function dbToDoc(r) {
     dueDate: r.due_date || '', paymentTerms: r.payment_terms || '',
     bankName: r.bank_name || '', accountNumber: r.account_number || '', accountName: r.account_name || '',
     notes: r.notes || '', createdByName: r.created_by_name || '', createdAt: r.created_at,
-    paidAt: r.paid_at || '', paymentNote: r.payment_note || '',
+    paidAt: r.paid_at || '', paymentNote: r.payment_note || '', paymentDue: r.payment_due || '',
   }
 }
 
@@ -510,6 +510,7 @@ export default function Documents() {
   const [clients, setClients] = useState([])
   const [staffList, setStaffList] = useState([])
   const [tab, setTab]     = useState(isStaff ? 'DO' : 'all')
+  const [folder, setFolder] = useState('all')   // all | terkirim | piutang | dibayar
   const [menu, setMenu]   = useState(false)
   const [form, setForm]   = useState(null)
   const [saving, setSaving] = useState(false)
@@ -525,6 +526,7 @@ export default function Documents() {
   const [deleteConfirm, setDeleteConfirm] = useState(null) // dokumen yang akan dihapus
   const [payModal, setPayModal] = useState(null)      // SO yang sedang ditandai pembayaran
   const [payDate, setPayDate] = useState('')
+  const [payDue, setPayDue] = useState('')
   const [payNote, setPayNote] = useState('')
   const [paySaving, setPaySaving] = useState(false)
 
@@ -800,20 +802,24 @@ export default function Documents() {
   }
 
   function openPayModal(doc) {
-    setPayDate(doc.paidAt || todayStr())
+    setPayDate(doc.paidAt || '')
+    setPayDue(doc.paymentDue || '')
     setPayNote(doc.paymentNote || '')
     setPayModal(doc)
   }
-  async function savePayment(clear = false) {
+  // clear = batalkan semua info pembayaran. paidNow = set lunas hari ini.
+  async function savePayment({ clear = false, paidNow = false } = {}) {
     if (!payModal) return
     setPaySaving(true)
-    const paid_at = clear ? null : (payDate || todayStr())
+    const paid_at = clear ? null : (paidNow ? todayStr() : (payDate || null))
+    const payment_due = clear ? null : (payDue || null)
     const payment_note = clear ? null : (payNote.trim() || null)
-    const { error } = await supabase.from('documents').update({ paid_at, payment_note }).eq('id', payModal.id)
+    const { error } = await supabase.from('documents').update({ paid_at, payment_due, payment_note }).eq('id', payModal.id)
     setPaySaving(false)
     if (error) { alert('Gagal menyimpan pembayaran: ' + error.message); return }
-    setDocs(prev => prev.map(d => d.id === payModal.id ? { ...d, paidAt: paid_at || '', paymentNote: payment_note || '' } : d))
-    setDetail(prev => prev && prev.id === payModal.id ? { ...prev, paidAt: paid_at || '', paymentNote: payment_note || '' } : prev)
+    const patch = { paidAt: paid_at || '', paymentDue: payment_due || '', paymentNote: payment_note || '' }
+    setDocs(prev => prev.map(d => d.id === payModal.id ? { ...d, ...patch } : d))
+    setDetail(prev => prev && prev.id === payModal.id ? { ...prev, ...patch } : prev)
     setPayModal(null)
   }
 
@@ -858,27 +864,37 @@ export default function Documents() {
   }
 
   const myName = profile?.name?.toLowerCase() || ''
-  const visibleDocs = isStaff
+  // Folder: filter status + tanggal yang dipakai untuk kelompok/urut
+  const folderPass = (d) => {
+    if (folder === 'terkirim') return d.status === 'delivered'
+    if (folder === 'piutang')  return d.type === 'SO' && !!d.paymentDue && !d.paidAt
+    if (folder === 'dibayar')  return d.type === 'SO' && !!d.paidAt
+    return true
+  }
+  const dateKey = (d) => folder === 'piutang' ? (d.paymentDue || '') : folder === 'dibayar' ? (d.paidAt || '') : (d.date || '')
+  const visibleDocs = (isStaff
     ? docs.filter(d => d.type === 'DO' && d.status === 'dispatched' && d.driverName?.toLowerCase() === myName)
     : docs.filter(d => !(d.type === 'SO' && d.status === 'confirmed'))
+  ).filter(folderPass)
   const tabFiltered = tab === 'all' ? visibleDocs : visibleDocs.filter(d => d.type === tab)
   const filtered = isStaff
     ? tabFiltered
     : tabFiltered.filter(d => selectedDay
-        ? (d.date || '') === selectedDay
-        : (d.date || '').startsWith(selectedMonth))
+        ? (dateKey(d) === selectedDay)
+        : (dateKey(d).startsWith(selectedMonth)))
   const monthsWithData = isStaff ? [] : [...new Set(
     (tab === 'all' ? visibleDocs : visibleDocs.filter(d => d.type === tab))
-      .map(d => (d.date || '').slice(0, 7)).filter(Boolean)
+      .map(d => dateKey(d).slice(0, 7)).filter(Boolean)
   )].sort()
   const isCurrentMonth = selectedMonth === liveMonth
   const soList = docs.filter(d => d.type === 'SO')
   const doList = docs.filter(d => d.type === 'DO')
+  const folderTotal = (folder === 'piutang' || folder === 'dibayar') ? filtered.reduce((s, d) => s + (d.total || 0), 0) : 0
 
-  // Kelompokkan dokumen per tanggal (dalam bulan terpilih), terbaru dulu
+  // Kelompokkan dokumen per tanggal (tanggal payment utk folder piutang/dibayar), terbaru dulu
   const docDateGroups = Object.entries(
     filtered.reduce((acc, d) => {
-      const key = d.date || 'Tanpa tanggal'
+      const key = dateKey(d) || 'Tanpa tanggal'
       ;(acc[key] = acc[key] || []).push(d)
       return acc
     }, {})
@@ -928,6 +944,21 @@ export default function Documents() {
           </div>
         )}
       </div>
+
+      {/* Folder (status) — Semua / Terkirim / Piutang / Dibayar */}
+      {!isStaff && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {[['all', 'Semua', '#1c1c1e'], ['terkirim', 'Terkirim', '#34c759'], ['piutang', 'Piutang', '#ff9500'], ['dibayar', 'Dibayar', '#0ea5e9']].map(([val, label, col]) => (
+            <button key={val} onClick={() => { setFolder(val); setSelectedDay('') }} style={{
+              padding: '7px 16px', borderRadius: 99, border: 'none', cursor: 'pointer',
+              fontSize: 13.5, fontWeight: folder === val ? 700 : 500, ...FF,
+              background: folder === val ? col : 'white',
+              color: folder === val ? 'white' : '#3c3c43',
+              boxShadow: folder === val ? `0 2px 8px ${col}44` : '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)',
+            }}>{label}</button>
+          ))}
+        </div>
+      )}
 
       {/* Tabs — hidden for staff (they only see DO) */}
       {!isStaff && (
@@ -1023,6 +1054,16 @@ export default function Documents() {
         </div>
       )}
 
+      {/* Ringkasan folder Piutang / Dibayar */}
+      {!isStaff && (folder === 'piutang' || folder === 'dibayar') && filtered.length > 0 && (
+        <div style={{ background: folder === 'piutang' ? '#fff8e1' : '#e0f2fe', borderRadius: 13, padding: '13px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 1px 1px rgba(0,0,0,.04)' }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: folder === 'piutang' ? '#b45309' : '#0369a1' }}>
+            {folder === 'piutang' ? 'Total Piutang' : 'Total Dibayar'} · {fmtMonth(selectedMonth)}
+          </span>
+          <span style={{ fontSize: 17, fontWeight: 800, color: folder === 'piutang' ? '#b45309' : '#0369a1' }}>{fmtRp(folderTotal)}</span>
+        </div>
+      )}
+
       {/* List */}
       {filtered.length === 0 ? (
         <div style={{ background: 'white', borderRadius: 13, padding: '48px 24px', textAlign: 'center', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)' }}>
@@ -1060,6 +1101,7 @@ export default function Documents() {
                           <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: st.bg, color: st.color }}>{st.label}</span>
                           {isPartial && <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: '#fff8e1', color: '#b45309' }}>Partial{partialCount ? ` · ${partialCount} item` : ''}</span>}
                           {doc.type === 'SO' && doc.paidAt && <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: '#f0fdf4', color: '#1b7a5a' }}>Dibayar</span>}
+                          {doc.type === 'SO' && !doc.paidAt && doc.paymentDue && <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: '#fffbeb', color: '#b45309' }}>Piutang</span>}
                         </div>
                         <p style={{ fontSize: 13.5, color: '#3c3c43', margin: 0 }}>{doc.clientName}</p>
                         {doc.refNumber && <p style={{ fontSize: 11.5, color: '#8e8e93', margin: '2px 0 0' }}>Ref: {doc.refNumber}</p>}
@@ -1448,9 +1490,20 @@ export default function Documents() {
                         <button onClick={() => openPayModal(detail)} style={{ marginTop: 10, background: 'none', border: 'none', color: '#007aff', fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: 0, ...FF }}>Ubah / batalkan</button>
                       )}
                     </div>
+                  ) : detail.paymentDue ? (
+                    <div style={{ background: '#fffbeb', borderRadius: 13, padding: '13px 16px', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(255,149,0,.25)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ fontSize: 14, fontWeight: 700, color: '#b45309' }}>Piutang · belum lunas</span>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: '#b45309' }}>jatuh tempo {fmtDate(detail.paymentDue)}</span>
+                      </div>
+                      {detail.paymentNote && <p style={{ fontSize: 12.5, color: '#3c3c43', margin: '8px 0 0', lineHeight: 1.5 }}>{detail.paymentNote}</p>}
+                      {canEdit && (
+                        <button onClick={() => openPayModal(detail)} style={{ marginTop: 10, background: 'none', border: 'none', color: '#007aff', fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: 0, ...FF }}>Tandai lunas / ubah</button>
+                      )}
+                    </div>
                   ) : canEdit ? (
                     <button onClick={() => openPayModal(detail)} style={{ width: '100%', padding: '14px', background: 'white', border: '1px solid #34c759', borderRadius: 13, color: '#1b7a5a', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                      <Check size={16} /> Tandai Sudah Dibayar
+                      <Check size={16} /> Tandai Pembayaran / Jatuh Tempo
                     </button>
                   ) : (
                     <div style={{ background: 'white', borderRadius: 13, padding: '13px 16px', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)' }}>
@@ -1569,19 +1622,33 @@ export default function Documents() {
                 <p style={{ fontSize: 15, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>Pembayaran</p>
                 <p style={{ fontSize: 11.5, color: '#8e8e93', margin: '1px 0 0' }}>{payModal.number} · {payModal.clientName}</p>
               </div>
-              <button onClick={() => savePayment(false)} disabled={paySaving} style={{ background: 'none', border: 'none', cursor: paySaving ? 'default' : 'pointer', color: '#007aff', fontSize: 15, fontWeight: 700, ...FF }}>{paySaving ? '...' : 'Simpan'}</button>
+              <button onClick={() => savePayment()} disabled={paySaving} style={{ background: 'none', border: 'none', cursor: paySaving ? 'default' : 'pointer', color: '#007aff', fontSize: 15, fontWeight: 700, ...FF }}>{paySaving ? '...' : 'Simpan'}</button>
             </div>
             <div style={{ padding: 18 }}>
-              <label style={{ fontSize: 12, fontWeight: 600, color: '#6e6e73', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Tanggal Pembayaran</label>
-              <input type="date" value={payDate} onChange={e => setPayDate(e.target.value)} style={{ width: '100%', marginTop: 6, border: '1px solid #e5e5ea', borderRadius: 10, padding: '11px 12px', fontSize: 14, ...FF, color: '#1c1c1e', background: '#fff' }} />
-              <label style={{ fontSize: 12, fontWeight: 600, color: '#6e6e73', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginTop: 14 }}>Catatan (opsional)</label>
+              {/* Jatuh tempo / janji bayar dari nota -> jadi Piutang */}
+              <label style={{ fontSize: 12, fontWeight: 600, color: '#b45309', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Tanggal Payment dari Nota (jatuh tempo)</label>
+              <input type="date" value={payDue} onChange={e => setPayDue(e.target.value)} style={{ width: '100%', marginTop: 6, border: '1px solid #ffe3a3', borderRadius: 10, padding: '11px 12px', fontSize: 14, ...FF, color: '#1c1c1e', background: '#fffdf5' }} />
+              <p style={{ fontSize: 11, color: '#8e8e93', margin: '6px 2px 0', lineHeight: 1.5 }}>Tanggal janji bayar dari nota PO. Selama belum lunas, muncul di folder <b>Piutang</b> per tanggal ini.</p>
+
+              {/* Tanggal benar-benar dibayar -> jadi Dibayar */}
+              <label style={{ fontSize: 12, fontWeight: 600, color: '#1b7a5a', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginTop: 16 }}>Tanggal Dibayar (lunas)</label>
+              <input type="date" value={payDate} onChange={e => setPayDate(e.target.value)} style={{ width: '100%', marginTop: 6, border: '1px solid #c9f0d6', borderRadius: 10, padding: '11px 12px', fontSize: 14, ...FF, color: '#1c1c1e', background: '#f0fdf4' }} />
+              <p style={{ fontSize: 11, color: '#8e8e93', margin: '6px 2px 0', lineHeight: 1.5 }}>Isi kalau sudah benar-benar dibayar → pindah ke folder <b>Dibayar</b>. Kosongkan kalau masih piutang.</p>
+
+              <label style={{ fontSize: 12, fontWeight: 600, color: '#6e6e73', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginTop: 16 }}>Catatan (opsional)</label>
               <textarea value={payNote} onChange={e => setPayNote(e.target.value)} rows={2} placeholder="mis. transfer BCA, cash, dll." style={{ width: '100%', marginTop: 6, border: '1px solid #e5e5ea', borderRadius: 10, padding: '11px 12px', fontSize: 14, ...FF, color: '#1c1c1e', resize: 'none', lineHeight: 1.5 }} />
-              <button onClick={() => savePayment(false)} disabled={paySaving} style={{ width: '100%', marginTop: 16, padding: 14, background: '#34c759', color: '#fff', border: 'none', borderRadius: 13, fontSize: 15, fontWeight: 700, cursor: paySaving ? 'default' : 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                <Check size={16} /> Tandai Sudah Dibayar
+
+              {!payDate && (
+                <button onClick={() => savePayment({ paidNow: true })} disabled={paySaving} style={{ width: '100%', marginTop: 16, padding: 14, background: '#34c759', color: '#fff', border: 'none', borderRadius: 13, fontSize: 15, fontWeight: 700, cursor: paySaving ? 'default' : 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                  <Check size={16} /> Tandai Lunas Hari Ini
+                </button>
+              )}
+              <button onClick={() => savePayment()} disabled={paySaving} style={{ width: '100%', marginTop: 10, padding: 13, background: payDate ? '#34c759' : 'white', color: payDate ? '#fff' : '#1c1c1e', border: payDate ? 'none' : '1px solid #d1d1d6', borderRadius: 13, fontSize: 15, fontWeight: 700, cursor: paySaving ? 'default' : 'pointer', ...FF }}>
+                Simpan
               </button>
-              {payModal.paidAt && (
-                <button onClick={() => savePayment(true)} disabled={paySaving} style={{ width: '100%', marginTop: 10, padding: 12, background: '#fff0f0', color: '#ff3b30', border: '1px solid #ffd6d6', borderRadius: 13, fontSize: 14, fontWeight: 600, cursor: paySaving ? 'default' : 'pointer', ...FF }}>
-                  Batalkan status dibayar
+              {(payModal.paidAt || payModal.paymentDue) && (
+                <button onClick={() => savePayment({ clear: true })} disabled={paySaving} style={{ width: '100%', marginTop: 10, padding: 12, background: '#fff0f0', color: '#ff3b30', border: '1px solid #ffd6d6', borderRadius: 13, fontSize: 14, fontWeight: 600, cursor: paySaving ? 'default' : 'pointer', ...FF }}>
+                  Hapus info pembayaran
                 </button>
               )}
             </div>
