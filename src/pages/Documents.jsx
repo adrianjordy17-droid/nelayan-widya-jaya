@@ -437,6 +437,7 @@ function dbToDoc(r) {
     dueDate: r.due_date || '', paymentTerms: r.payment_terms || '',
     bankName: r.bank_name || '', accountNumber: r.account_number || '', accountName: r.account_name || '',
     notes: r.notes || '', createdByName: r.created_by_name || '', createdAt: r.created_at,
+    paidAt: r.paid_at || '', paymentNote: r.payment_note || '',
   }
 }
 
@@ -522,6 +523,10 @@ export default function Documents() {
   const [partialRefs, setPartialRefs] = useState(() => new Set())   // No. SO yang Terima Barang-nya masih partial (belum lengkap)
   const [partialItems, setPartialItems] = useState({})              // { No.SO: [{name, received, ordered, unit}] } item yang masih kurang
   const [deleteConfirm, setDeleteConfirm] = useState(null) // dokumen yang akan dihapus
+  const [payModal, setPayModal] = useState(null)      // SO yang sedang ditandai pembayaran
+  const [payDate, setPayDate] = useState('')
+  const [payNote, setPayNote] = useState('')
+  const [paySaving, setPaySaving] = useState(false)
 
   const navigate = useNavigate()
   const createType = form?.type || null
@@ -794,6 +799,24 @@ export default function Documents() {
     setDetail(null)
   }
 
+  function openPayModal(doc) {
+    setPayDate(doc.paidAt || todayStr())
+    setPayNote(doc.paymentNote || '')
+    setPayModal(doc)
+  }
+  async function savePayment(clear = false) {
+    if (!payModal) return
+    setPaySaving(true)
+    const paid_at = clear ? null : (payDate || todayStr())
+    const payment_note = clear ? null : (payNote.trim() || null)
+    const { error } = await supabase.from('documents').update({ paid_at, payment_note }).eq('id', payModal.id)
+    setPaySaving(false)
+    if (error) { alert('Gagal menyimpan pembayaran: ' + error.message); return }
+    setDocs(prev => prev.map(d => d.id === payModal.id ? { ...d, paidAt: paid_at || '', paymentNote: payment_note || '' } : d))
+    setDetail(prev => prev && prev.id === payModal.id ? { ...prev, paidAt: paid_at || '', paymentNote: payment_note || '' } : prev)
+    setPayModal(null)
+  }
+
   async function save() {
     if (!form.clientName.trim()) return
     // GR hanya boleh dibuat kalau Laporan Terima Barang order-nya sudah disubmit
@@ -1036,6 +1059,7 @@ export default function Documents() {
                           <span style={{ fontSize: 14, fontWeight: 700, color: '#1c1c1e' }}>{doc.number}</span>
                           <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: st.bg, color: st.color }}>{st.label}</span>
                           {isPartial && <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: '#fff8e1', color: '#b45309' }}>Partial{partialCount ? ` · ${partialCount} item` : ''}</span>}
+                          {doc.type === 'SO' && doc.paidAt && <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 99, background: '#f0fdf4', color: '#1b7a5a' }}>Dibayar</span>}
                         </div>
                         <p style={{ fontSize: 13.5, color: '#3c3c43', margin: 0 }}>{doc.clientName}</p>
                         {doc.refNumber && <p style={{ fontSize: 11.5, color: '#8e8e93', margin: '2px 0 0' }}>Ref: {doc.refNumber}</p>}
@@ -1406,6 +1430,36 @@ export default function Documents() {
                 )
               })()}
 
+              {/* Pembayaran (khusus SO) — admin tandai sudah bayar + tanggal */}
+              {detail.type === 'SO' && (
+                <div>
+                  <SLabel text="Pembayaran" />
+                  {detail.paidAt ? (
+                    <div style={{ background: '#f0fdf4', borderRadius: 13, padding: '13px 16px', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(52,199,89,.22)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <Check size={16} color="#1b7a5a" />
+                          <span style={{ fontSize: 14, fontWeight: 700, color: '#1b7a5a' }}>Sudah Dibayar</span>
+                        </div>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: '#1b7a5a' }}>{fmtDate(detail.paidAt)}</span>
+                      </div>
+                      {detail.paymentNote && <p style={{ fontSize: 12.5, color: '#3c3c43', margin: '8px 0 0', lineHeight: 1.5 }}>{detail.paymentNote}</p>}
+                      {canEdit && (
+                        <button onClick={() => openPayModal(detail)} style={{ marginTop: 10, background: 'none', border: 'none', color: '#007aff', fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: 0, ...FF }}>Ubah / batalkan</button>
+                      )}
+                    </div>
+                  ) : canEdit ? (
+                    <button onClick={() => openPayModal(detail)} style={{ width: '100%', padding: '14px', background: 'white', border: '1px solid #34c759', borderRadius: 13, color: '#1b7a5a', fontSize: 15, fontWeight: 600, cursor: 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                      <Check size={16} /> Tandai Sudah Dibayar
+                    </button>
+                  ) : (
+                    <div style={{ background: 'white', borderRadius: 13, padding: '13px 16px', boxShadow: '0 1px 1px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.07)' }}>
+                      <span style={{ fontSize: 13.5, color: '#8e8e93' }}>Belum dibayar</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Action Buttons */}
               {canEdit && (detail.status === 'draft' || detail.status === 'pending') && (
                 <button
@@ -1500,6 +1554,36 @@ export default function Documents() {
             <div style={{ borderTop: '1px solid #f0f0f0' }}>
               <button onClick={() => deleteDoc(deleteConfirm.id)} style={{ display: 'block', width: '100%', padding: '13px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 15, fontWeight: 700, color: '#ff3b30', borderBottom: '1px solid #f0f0f0', ...FF }}>Hapus</button>
               <button onClick={() => setDeleteConfirm(null)} style={{ display: 'block', width: '100%', padding: '13px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 15, color: '#007aff', ...FF }}>Batal</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Tandai Pembayaran */}
+      {payModal && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18 }}>
+          <div style={{ background: 'white', borderRadius: 18, width: '100%', maxWidth: 420, boxShadow: '0 20px 60px rgba(0,0,0,0.2)', ...FF, overflow: 'hidden' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid #f0f0f0' }}>
+              <button onClick={() => setPayModal(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8e8e93', padding: 0, display: 'flex' }}><X size={22} /></button>
+              <div style={{ textAlign: 'center' }}>
+                <p style={{ fontSize: 15, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>Pembayaran</p>
+                <p style={{ fontSize: 11.5, color: '#8e8e93', margin: '1px 0 0' }}>{payModal.number} · {payModal.clientName}</p>
+              </div>
+              <button onClick={() => savePayment(false)} disabled={paySaving} style={{ background: 'none', border: 'none', cursor: paySaving ? 'default' : 'pointer', color: '#007aff', fontSize: 15, fontWeight: 700, ...FF }}>{paySaving ? '...' : 'Simpan'}</button>
+            </div>
+            <div style={{ padding: 18 }}>
+              <label style={{ fontSize: 12, fontWeight: 600, color: '#6e6e73', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Tanggal Pembayaran</label>
+              <input type="date" value={payDate} onChange={e => setPayDate(e.target.value)} style={{ width: '100%', marginTop: 6, border: '1px solid #e5e5ea', borderRadius: 10, padding: '11px 12px', fontSize: 14, ...FF, color: '#1c1c1e', background: '#fff' }} />
+              <label style={{ fontSize: 12, fontWeight: 600, color: '#6e6e73', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginTop: 14 }}>Catatan (opsional)</label>
+              <textarea value={payNote} onChange={e => setPayNote(e.target.value)} rows={2} placeholder="mis. transfer BCA, cash, dll." style={{ width: '100%', marginTop: 6, border: '1px solid #e5e5ea', borderRadius: 10, padding: '11px 12px', fontSize: 14, ...FF, color: '#1c1c1e', resize: 'none', lineHeight: 1.5 }} />
+              <button onClick={() => savePayment(false)} disabled={paySaving} style={{ width: '100%', marginTop: 16, padding: 14, background: '#34c759', color: '#fff', border: 'none', borderRadius: 13, fontSize: 15, fontWeight: 700, cursor: paySaving ? 'default' : 'pointer', ...FF, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                <Check size={16} /> Tandai Sudah Dibayar
+              </button>
+              {payModal.paidAt && (
+                <button onClick={() => savePayment(true)} disabled={paySaving} style={{ width: '100%', marginTop: 10, padding: 12, background: '#fff0f0', color: '#ff3b30', border: '1px solid #ffd6d6', borderRadius: 13, fontSize: 14, fontWeight: 600, cursor: paySaving ? 'default' : 'pointer', ...FF }}>
+                  Batalkan status dibayar
+                </button>
+              )}
             </div>
           </div>
         </div>
