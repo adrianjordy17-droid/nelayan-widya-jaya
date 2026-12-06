@@ -47,23 +47,24 @@ const PAGE_TITLE = {
 
 async function fetchNotifications() {
   try {
-    const [{ data: products }, { data: draftSOs }] = await Promise.all([
-      supabase.from('products').select('id, nama, qty, min_qty, satuan'),
+    const [{ data: openDOs }, { data: draftSOs }] = await Promise.all([
+      supabase.from('documents').select('id, number, client_name, status').eq('type', 'DO'),
       supabase.from('documents').select('id, number, client_name').eq('type', 'SO').eq('status', 'draft'),
     ])
-    const stockNotifs = (products || [])
-      .filter(p => (p.min_qty || 0) > 0 && (p.qty || 0) <= (p.min_qty || 0))
-      .map(p => ({
-        id: `s-${p.id}`, type: 'stock',
-        title: `Stok ${p.nama} kritis`,
-        desc:  `Sisa ${p.qty || 0} ${p.satuan || 'kg'} — min. ${p.min_qty}`,
+    const DO_STATUS_LABEL = { draft: 'Draft', pending: 'Menunggu', confirmed: 'Dikonfirmasi', dispatched: 'Dikirim — belum diterima vendor' }
+    const doNotifs = (openDOs || [])
+      .filter(d => !['delivered', 'received', 'cancelled'].includes(d.status))
+      .map(d => ({
+        id: `d-${d.id}`, type: 'do',
+        title: `DO ${d.number} belum terkirim`,
+        desc:  `${d.client_name} — ${DO_STATUS_LABEL[d.status] || d.status}`,
       }))
     const orderNotifs = (draftSOs || []).map(d => ({
       id: `o-${d.id}`, type: 'order',
       title: `SO ${d.number} menunggu`,
       desc:  d.client_name,
     }))
-    return [...stockNotifs, ...orderNotifs]
+    return [...doNotifs, ...orderNotifs]
   } catch {
     return []
   }
@@ -136,7 +137,7 @@ function SidebarLink({ path, label, Icon, feature, hasPermission, onNavClick }) 
 }
 
 function NotifPanel({ notifs, onClose }) {
-  const stockN  = notifs.filter(n => n.type === 'stock')
+  const doN     = notifs.filter(n => n.type === 'do')
   const orderN  = notifs.filter(n => n.type === 'order')
   return (
     <div style={{ position: 'absolute', right: 0, top: 'calc(100% + 8px)', width: 300, zIndex: 50, overflow: 'hidden', background: 'white', borderRadius: 14, boxShadow: '0 8px 32px rgba(0,0,0,0.14), 0 0 0 0.5px rgba(0,0,0,0.08)', fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" }}>
@@ -152,8 +153,8 @@ function NotifPanel({ notifs, onClose }) {
         </div>
       ) : (
         <div style={{ maxHeight: 280, overflowY: 'auto' }}>
-          {stockN.length > 0 && <p style={{ fontSize: 11, fontWeight: 600, color: '#ff3b30', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '8px 16px 4px' }}>Stok Kritis</p>}
-          {stockN.map(n => (
+          {doN.length > 0 && <p style={{ fontSize: 11, fontWeight: 600, color: '#ff3b30', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '8px 16px 4px' }}>DO Belum Terkirim</p>}
+          {doN.map(n => (
             <div key={n.id} style={{ padding: '9px 16px', borderBottom: '0.5px solid #f9f9f9' }}>
               <p style={{ fontSize: 13.5, fontWeight: 500, color: '#1c1c1e', margin: 0 }}>{n.title}</p>
               <p style={{ fontSize: 12, color: '#8e8e93', marginTop: 2 }}>{n.desc}</p>
