@@ -4,7 +4,7 @@ import { id as idLocale } from 'date-fns/locale'
 import { Link, useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import {
-  TrendingUp, ShoppingCart, UserCheck, AlertTriangle, ArrowRight,
+  TrendingUp, ShoppingCart, UserCheck, ArrowRight,
   Truck, CheckCircle2, ClipboardList, Package, Check,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -162,6 +162,7 @@ function OwnerAdminDashboard() {
   const [recentDocs, setRecentDocs]     = useState([])
   const [penjualanBulanIni, setPenjualan] = useState(0)
   const [orderPending, setOrderPending] = useState(0)
+  const [doBelum, setDoBelum] = useState(0)
 
   // Real-time date label + midnight auto-refresh
   useEffect(() => {
@@ -218,6 +219,8 @@ function OwnerAdminDashboard() {
           if (!data) return
           setRecentDocs(data.slice(0, 5))
           setOrderPending(data.filter(d => d.type === 'SO' && d.status === 'draft').length)
+          // DO belum terkirim / belum diterima vendor = DO yang belum delivered/received
+          setDoBelum(data.filter(d => d.type === 'DO' && !['delivered', 'received', 'cancelled'].includes(d.status)).length)
           // Omset = semua SO bulan ini KECUALI yang dibatalkan (draft langsung ikut masuk)
           const soTotal = data
             .filter(d => d.type === 'SO' && d.status !== 'cancelled' && (d.date || '').startsWith(thisMonth))
@@ -235,20 +238,18 @@ function OwnerAdminDashboard() {
     return () => supabase.removeChannel(sub)
   }, [thisMonth])
 
-  const stokTipis = products.filter(p => (p.qty || 0) <= (p.min_qty > 0 ? p.min_qty : 10)).length
-
   const STATS = [
     { label: 'Penjualan Bulan Ini', value: rpFmt(penjualanBulanIni), sub: 'semua SO bulan ini (selain batal)', Icon: TrendingUp,    iconColor: '#2563eb', iconBg: '#eff6ff', bar: '#2563eb' },
     { label: 'SO Pending',          value: String(orderPending),     sub: 'sales order draft',           Icon: ShoppingCart,  iconColor: '#d97706', iconBg: '#fffbeb', bar: '#d97706' },
     { label: 'Hadir Hari Ini',      value: `${hadirCount}/${totalExpected}`, sub: 'karyawan hadir',     Icon: UserCheck,     iconColor: '#16a34a', iconBg: '#f0fdf4', bar: '#16a34a' },
     {
-      label: 'Stok Tipis',
-      value: String(stokTipis),
-      sub:   stokTipis > 0 ? 'perlu restok segera' : 'semua stok aman',
-      Icon:  AlertTriangle,
-      iconColor: stokTipis > 0 ? '#dc2626' : '#64748b',
-      iconBg:    stokTipis > 0 ? '#fef2f2' : '#f8fafc',
-      bar:       stokTipis > 0 ? '#dc2626' : '#94a3b8',
+      label: 'DO Belum Terkirim',
+      value: String(doBelum),
+      sub:   doBelum > 0 ? 'belum diterima vendor' : 'semua DO beres',
+      Icon:  Truck,
+      iconColor: doBelum > 0 ? '#dc2626' : '#16a34a',
+      iconBg:    doBelum > 0 ? '#fef2f2' : '#f0fdf4',
+      bar:       doBelum > 0 ? '#dc2626' : '#16a34a',
     },
   ]
 
