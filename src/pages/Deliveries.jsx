@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Camera, Check, X, Truck, Calendar, Package, Store, FileText, ChevronLeft, ChevronRight, CheckCircle2 } from 'lucide-react'
+import { Camera, Check, X, Truck, Calendar, Package, Store, FileText, ChevronLeft, ChevronRight, CheckCircle2, Wallet } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
 
@@ -39,6 +39,8 @@ function mapReport(r) {
     items: Array.isArray(r.items) ? r.items : null,
     isComplete: r.is_complete == null ? null : r.is_complete === true,
     partials: Array.isArray(r.partials) ? r.partials : [],
+    courierName: r.courier_name || '',
+    admFee: r.adm_fee != null ? Number(r.adm_fee) : 0,
   }
 }
 // Laporan dianggap "lengkap/selesai": flag is_complete true, atau data lama (tanpa flag) yang sudah ada berat diterima.
@@ -52,7 +54,7 @@ export default function Deliveries() {
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [active, setActive] = useState(null)
   const [detailReport, setDetailReport] = useState(null)
-  const [form, setForm] = useState({ sent: {}, received: {}, photoFile: null, photoPreview: null, notes: '', step: 'keluar' })
+  const [form, setForm] = useState({ sent: {}, received: {}, photoFile: null, photoPreview: null, notes: '', step: 'keluar', courier: '', admFee: '' })
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const photoRef = useRef(null)
@@ -101,7 +103,7 @@ export default function Deliveries() {
     })
     // Step 1 "keluar" = input barang dibawa dari gudang; Step 2 "terima" = input barang diterima (setelah nota di tangan)
     const step = (existing && existing.weightSent != null) ? 'terima' : 'keluar'
-    setForm({ sent: sentMap, received: recMap, photoFile: null, photoPreview: existing?.photoReceivedUrl || null, notes: existing?.notes || '', step })
+    setForm({ sent: sentMap, received: recMap, photoFile: null, photoPreview: existing?.photoReceivedUrl || null, notes: existing?.notes || '', step, courier: existing?.courierName || '', admFee: existing?.admFee ? String(existing.admFee) : '' })
     setSaved(false)
     setActive(doc)
   }
@@ -173,6 +175,8 @@ export default function Deliveries() {
         items: itemsArr,
         is_complete: isComplete,
         partials,
+        courier_name: form.courier.trim() || null,
+        adm_fee: (form.admFee !== '' && !isNaN(parseFloat(form.admFee))) ? parseFloat(form.admFee) : null,
       }
 
       if (existing) {
@@ -180,6 +184,7 @@ export default function Deliveries() {
           weight_sent: weightSent, weight_received: weightReceived,
           photo_received_url: photoUrl, notes: row.notes, items: itemsArr,
           is_complete: isComplete, partials,
+          courier_name: row.courier_name, adm_fee: row.adm_fee,
         }).eq('id', id)
       } else {
         await supabase.from('delivery_reports').insert(row)
@@ -481,6 +486,25 @@ export default function Deliveries() {
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* Pengiriman: karyawan pengirim + biaya adm (otomatis masuk Pengeluaran) */}
+              <div>
+                <p style={{ fontSize: 12, fontWeight: 600, color: '#6e6e73', textTransform: 'uppercase', letterSpacing: '0.06em', paddingLeft: 6, marginBottom: 8 }}>Pengiriman &amp; Adm</p>
+                <div style={{ background: 'white', borderRadius: 13, boxShadow: '0 1px 1px rgba(0,0,0,0.04), 0 0 0 0.5px rgba(0,0,0,0.07)', overflow: 'hidden' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', borderBottom: '0.5px solid #f0f0f0' }}>
+                    <div style={{ width: 30, height: 30, borderRadius: 8, background: '#007aff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Truck size={15} color="white" strokeWidth={1.9} /></div>
+                    <input value={form.courier} onChange={e => setForm(f => ({ ...f, courier: e.target.value }))} placeholder="Nama karyawan yang kirim" style={{ flex: 1, border: 'none', outline: 'none', fontSize: 15, color: '#1c1c1e', background: 'transparent', fontFamily: 'inherit', minWidth: 0 }} />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px' }}>
+                    <div style={{ width: 30, height: 30, borderRadius: 8, background: '#ff9500', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Wallet size={15} color="white" strokeWidth={1.9} /></div>
+                    <span style={{ fontSize: 14, color: '#8e8e93', fontWeight: 600 }}>Rp</span>
+                    <input type="number" min="0" step="1000" value={form.admFee} onChange={e => setForm(f => ({ ...f, admFee: e.target.value }))} placeholder="Biaya adm pengiriman" style={{ flex: 1, border: 'none', outline: 'none', textAlign: 'right', fontSize: 15, fontWeight: 600, color: '#1c1c1e', background: 'transparent', fontFamily: 'inherit', minWidth: 0 }} />
+                  </div>
+                </div>
+                <p style={{ fontSize: 11.5, color: '#8e8e93', paddingLeft: 6, margin: '8px 2px 0', lineHeight: 1.5 }}>
+                  Biaya adm ini otomatis masuk ke halaman <b>Pengeluaran</b> (operasional kirim) — per vendor &amp; per tanggal.
+                </p>
               </div>
 
               {/* Catatan */}
