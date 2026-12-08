@@ -1,0 +1,297 @@
+import { useState, useEffect, useMemo, useCallback } from 'react'
+import { supabase } from '../lib/supabase'
+import { Plus, X, Check, Trash2, Building2, FileText, AlertTriangle } from 'lucide-react'
+
+const FF = { fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" }
+const MONTH_NAMES = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember']
+function todayStr() { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}` }
+function fmtRp(n) { if (n == null) return 'Rp 0'; return 'Rp ' + Math.round(n).toLocaleString('id-ID') }
+function fmtDate(d) { if (!d) return '–'; const dt = new Date(d + 'T00:00:00'); return `${dt.getDate()} ${MONTH_NAMES[dt.getMonth()]} ${dt.getFullYear()}` }
+function daysUntil(d) { if (!d) return null; const a = new Date(d + 'T00:00:00'); const b = new Date(todayStr() + 'T00:00:00'); return Math.round((a - b) / 86400000) }
+
+// Status tiap nota
+function billStatus(b) {
+  if (b.paid_at) return { label: 'Lunas', bg: '#f0fdf4', col: '#1b7a5a', overdue: false }
+  const d = daysUntil(b.due_date)
+  if (d == null) return { label: 'Belum ada jatuh tempo', bg: '#f2f2f7', col: '#8e8e93', overdue: false }
+  if (d < 0)  return { label: `Telat ${-d} hari`, bg: '#fff0f0', col: '#ff3b30', overdue: true }
+  if (d === 0) return { label: 'Jatuh tempo hari ini', bg: '#fff0f0', col: '#ff3b30', overdue: true }
+  if (d <= 3) return { label: `H-${d} · ${fmtDate(b.due_date)}`, bg: '#fff8ef', col: '#b45309', overdue: false }
+  return { label: `Jatuh tempo ${fmtDate(b.due_date)}`, bg: '#f2f2f7', col: '#8e8e93', overdue: false }
+}
+
+const card = { background: '#fff', borderRadius: 16, boxShadow: '0 1px 3px rgba(0,0,0,0.07), 0 1px 2px rgba(0,0,0,0.04)' }
+const drawerOverlay = { position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'stretch', justifyContent: 'flex-end' }
+const drawerPanel = { background: '#f2f2f7', width: '100%', maxWidth: 440, height: '100vh', overflowY: 'auto', boxShadow: '-8px 0 32px rgba(0,0,0,0.18)', animation: 'nwjSlideInRight 0.25s ease', ...FF }
+
+export default function Payables() {
+  const [suppliers, setSuppliers] = useState([])
+  const [bills, setBills] = useState([])
+  const [loading, setLoading] = useState(true)
+
+  const [supModal, setSupModal] = useState(false)
+  const [supForm, setSupForm] = useState({ name: '', phone: '', note: '' })
+  const [billModal, setBillModal] = useState(null) // supplier obj
+  const [billForm, setBillForm] = useState({ notaNumber: '', amount: '', billDate: todayStr(), dueDate: '', note: '' })
+  const [saving, setSaving] = useState(false)
+  const [confirmDel, setConfirmDel] = useState(null) // { type, id, name }
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    const [{ data: sup }, { data: bl }] = await Promise.all([
+      supabase.from('suppliers').select('*').order('name'),
+      supabase.from('supplier_bills').select('*').order('due_date', { ascending: true }),
+    ])
+    setSuppliers(sup || [])
+    setBills(bl || [])
+    setLoading(false)
+  }, [])
+
+  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    const ch = supabase.channel('payables-sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'suppliers' }, () => load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_bills' }, () => load())
+      .subscribe()
+    return () => { supabase.removeChannel(ch) }
+  }, [load])
+
+  const billsBySup = useMemo(() => {
+    const m = {}
+    bills.forEach(b => { (m[b.supplier_id] = m[b.supplier_id] || []).push(b) })
+    return m
+  }, [bills])
+
+  const supUnpaid = (sid) => (billsBySup[sid] || []).filter(b => !b.paid_at).reduce((s, b) => s + (Number(b.amount) || 0), 0)
+  const grandUnpaid = bills.filter(b => !b.paid_at).reduce((s, b) => s + (Number(b.amount) || 0), 0)
+  const overdueCount = bills.filter(b => !b.paid_at && b.due_date && daysUntil(b.due_date) <= 0).length
+
+  async function addSupplier() {
+    if (!supForm.name.trim()) { alert('Isi nama PT / supplier'); return }
+    setSaving(true)
+    const { data, error } = await supabase.from('suppliers')
+      .insert({ name: supForm.name.trim(), phone: supForm.phone.trim() || null, note: supForm.note.trim() || null })
+      .select().single()
+    setSaving(false)
+    if (error) { alert('Gagal menyimpan: ' + error.message); return }
+    setSuppliers(p => [...p, data].sort((a, b) => (a.name || '').localeCompare(b.name || '')))
+    setSupModal(false); setSupForm({ name: '', phone: '', note: '' })
+  }
+
+  async function addBill() {
+    const sup = billModal
+    if (!sup) return
+    const amt = parseFloat(billForm.amount)
+    if (isNaN(amt) || amt <= 0) { alert('Isi jumlah tagihan nota'); return }
+    setSaving(true)
+    const row = {
+      supplier_id: sup.id, supplier_name: sup.name,
+      nota_number: billForm.notaNumber.trim() || null,
+      amount: amt,
+      bill_date: billForm.billDate || null,
+      due_date: billForm.dueDate || null,
+      note: billForm.note.trim() || null,
+    }
+    const { data, error } = await supabase.from('supplier_bills').insert(row).select().single()
+    setSaving(false)
+    if (error) { alert('Gagal menyimpan: ' + error.message); return }
+    setBills(p => [...p, data])
+    setBillModal(null); setBillForm({ notaNumber: '', amount: '', billDate: todayStr(), dueDate: '', note: '' })
+  }
+
+  async function togglePaid(b) {
+    const paid = b.paid_at ? null : todayStr()
+    const { error } = await supabase.from('supplier_bills').update({ paid_at: paid }).eq('id', b.id)
+    if (error) { alert('Gagal: ' + error.message); return }
+    setBills(p => p.map(x => x.id === b.id ? { ...x, paid_at: paid } : x))
+  }
+
+  async function doDelete() {
+    const d = confirmDel
+    if (!d) return
+    if (d.type === 'bill') {
+      await supabase.from('supplier_bills').delete().eq('id', d.id)
+      setBills(p => p.filter(x => x.id !== d.id))
+    } else {
+      await supabase.from('suppliers').delete().eq('id', d.id)
+      setSuppliers(p => p.filter(x => x.id !== d.id))
+      setBills(p => p.filter(x => x.supplier_id !== d.id))
+    }
+    setConfirmDel(null)
+  }
+
+  const Field = ({ label, children }) => (
+    <div style={{ marginBottom: 14 }}>
+      <label style={{ fontSize: 12, fontWeight: 600, color: '#6e6e73', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: 6, paddingLeft: 2 }}>{label}</label>
+      {children}
+    </div>
+  )
+  const inputStyle = { width: '100%', border: '1px solid #e5e5ea', borderRadius: 10, padding: '11px 12px', fontSize: 15, ...FF, color: '#1c1c1e', background: '#fff', outline: 'none' }
+
+  return (
+    <div style={{ maxWidth: 760, margin: '0 auto', ...FF }}>
+
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 16 }}>
+        <div>
+          <h1 style={{ fontSize: 22, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>Tagihan Supplier</h1>
+          <p style={{ fontSize: 13, color: '#8e8e93', margin: '4px 0 0' }}>Utang nota ke PT yang supply barang ke kita. Catat nota &amp; jatuh tempo — yang lewat tempo masuk notifikasi.</p>
+        </div>
+        <button onClick={() => { setSupForm({ name: '', phone: '', note: '' }); setSupModal(true) }} style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, background: '#007aff', color: '#fff', border: 'none', borderRadius: 11, padding: '10px 14px', fontSize: 14, fontWeight: 600, cursor: 'pointer', ...FF }}>
+          <Plus size={16} /> Supplier
+        </button>
+      </div>
+
+      {/* Ringkasan */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 14 }}>
+        <div style={{ ...card, padding: '14px 16px' }}>
+          <div style={{ fontSize: 11, color: '#8e8e93', fontWeight: 500 }}>Total Utang</div>
+          <div style={{ fontSize: 20, fontWeight: 800, color: '#ff3b30', marginTop: 3, letterSpacing: -0.5 }}>{loading ? '–' : fmtRp(grandUnpaid)}</div>
+        </div>
+        <div style={{ ...card, padding: '14px 16px' }}>
+          <div style={{ fontSize: 11, color: '#8e8e93', fontWeight: 500 }}>Supplier</div>
+          <div style={{ fontSize: 20, fontWeight: 800, color: '#007aff', marginTop: 3 }}>{loading ? '–' : `${suppliers.length}`}</div>
+        </div>
+        <div style={{ ...card, padding: '14px 16px' }}>
+          <div style={{ fontSize: 11, color: '#8e8e93', fontWeight: 500 }}>Jatuh Tempo</div>
+          <div style={{ fontSize: 20, fontWeight: 800, color: overdueCount > 0 ? '#ff3b30' : '#34c759', marginTop: 3 }}>{loading ? '–' : `${overdueCount} nota`}</div>
+        </div>
+      </div>
+
+      {/* List supplier */}
+      {loading ? (
+        <div style={{ ...card, textAlign: 'center', color: '#c7c7cc', fontSize: 13, padding: '40px' }}>Memuat…</div>
+      ) : suppliers.length === 0 ? (
+        <div style={{ ...card, textAlign: 'center', padding: '48px 24px' }}>
+          <Building2 size={34} color="#c7c7cc" style={{ margin: '0 auto 12px', display: 'block' }} />
+          <p style={{ color: '#8e8e93', fontSize: 15, margin: 0 }}>Belum ada supplier</p>
+          <p style={{ color: '#c7c7cc', fontSize: 13, marginTop: 4 }}>Tap tombol <b>Supplier</b> di atas untuk menambah PT pertama</p>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {suppliers.map(sup => {
+            const list = (billsBySup[sup.id] || []).slice().sort((a, b) => {
+              if (!!a.paid_at !== !!b.paid_at) return a.paid_at ? 1 : -1
+              return (a.due_date || '').localeCompare(b.due_date || '')
+            })
+            const unpaid = supUnpaid(sup.id)
+            return (
+              <div key={sup.id} style={{ ...card, padding: 0, overflow: 'hidden' }}>
+                {/* Header supplier */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '13px 16px', background: '#f8fafc', borderBottom: '1px solid #f0f0f0', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <div style={{ width: 34, height: 34, borderRadius: 9, background: '#eef2ff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <Building2 size={17} color="#5856d6" />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 15, fontWeight: 700, color: '#1c1c1e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sup.name}</div>
+                      <div style={{ fontSize: 11.5, color: '#8e8e93' }}>{sup.phone ? sup.phone + ' · ' : ''}{list.filter(b => !b.paid_at).length} nota belum lunas</div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    <span style={{ fontSize: 14, fontWeight: 800, color: unpaid > 0 ? '#ff3b30' : '#34c759' }}>{fmtRp(unpaid)}</span>
+                    <button onClick={() => setConfirmDel({ type: 'supplier', id: sup.id, name: sup.name })} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#c7c7cc', padding: 4, display: 'flex' }}><Trash2 size={15} /></button>
+                  </div>
+                </div>
+
+                {/* Nota list */}
+                {list.length === 0 ? (
+                  <div style={{ padding: '16px', textAlign: 'center', color: '#c7c7cc', fontSize: 13 }}>Belum ada nota</div>
+                ) : list.map((b, i) => {
+                  const st = billStatus(b)
+                  return (
+                    <div key={b.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px', borderBottom: i < list.length - 1 ? '0.5px solid #f6f6f6' : 'none' }}>
+                      <div style={{ width: 30, height: 30, borderRadius: 8, background: st.overdue ? '#fff0f0' : '#f2f2f7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        {st.overdue ? <AlertTriangle size={14} color="#ff3b30" /> : <FileText size={14} color="#8e8e93" />}
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 14, fontWeight: 600, color: '#1c1c1e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {b.nota_number ? `Nota ${b.nota_number}` : 'Nota —'}{b.note ? ` · ${b.note}` : ''}
+                        </div>
+                        <div style={{ marginTop: 3 }}>
+                          <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 6, background: st.bg, color: st.col }}>{st.label}</span>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        <span style={{ fontSize: 14, fontWeight: 700, color: b.paid_at ? '#8e8e93' : '#1c1c1e', textDecoration: b.paid_at ? 'line-through' : 'none' }}>{fmtRp(b.amount)}</span>
+                        <button onClick={() => togglePaid(b)} title={b.paid_at ? 'Batalkan lunas' : 'Tandai lunas'} style={{ width: 26, height: 26, borderRadius: 7, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: b.paid_at ? '#34c759' : '#eef7ff', color: b.paid_at ? '#fff' : '#007aff' }}><Check size={14} /></button>
+                        <button onClick={() => setConfirmDel({ type: 'bill', id: b.id, name: b.nota_number ? `Nota ${b.nota_number}` : 'nota ini' })} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#e5a0a0', padding: 2, display: 'flex' }}><Trash2 size={14} /></button>
+                      </div>
+                    </div>
+                  )
+                })}
+
+                {/* Tambah nota */}
+                <div onClick={() => { setBillForm({ notaNumber: '', amount: '', billDate: todayStr(), dueDate: '', note: '' }); setBillModal(sup) }} style={{ padding: '11px 16px', borderTop: '0.5px solid #f0f0f0', background: '#fafafa', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <Plus size={15} color="#007aff" />
+                  <span style={{ fontSize: 13.5, color: '#007aff', fontWeight: 600 }}>Tambah Nota / Tagihan</span>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* DRAWER: Tambah Supplier */}
+      {supModal && (
+        <div onClick={() => setSupModal(false)} style={drawerOverlay}>
+          <div onClick={e => e.stopPropagation()} style={drawerPanel}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '0.5px solid #d1d1d6', position: 'sticky', top: 0, background: '#f2f2f7', zIndex: 1 }}>
+              <button onClick={() => setSupModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8e8e93', padding: 0, display: 'flex' }}><X size={22} /></button>
+              <p style={{ fontSize: 16, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>Supplier Baru</p>
+              <button onClick={addSupplier} disabled={saving} style={{ background: 'none', border: 'none', cursor: saving ? 'default' : 'pointer', color: '#007aff', fontSize: 15, fontWeight: 700, ...FF }}>{saving ? '...' : 'Simpan'}</button>
+            </div>
+            <div style={{ padding: 18 }}>
+              <Field label="Nama PT / Supplier"><input value={supForm.name} onChange={e => setSupForm(f => ({ ...f, name: e.target.value }))} placeholder="mis. PT ASP" style={inputStyle} /></Field>
+              <Field label="No. Telepon (opsional)"><input value={supForm.phone} onChange={e => setSupForm(f => ({ ...f, phone: e.target.value }))} placeholder="0812..." style={inputStyle} /></Field>
+              <Field label="Catatan (opsional)"><textarea value={supForm.note} onChange={e => setSupForm(f => ({ ...f, note: e.target.value }))} rows={2} placeholder="mis. supplier udang vannamei" style={{ ...inputStyle, resize: 'none', lineHeight: 1.5 }} /></Field>
+              <button onClick={addSupplier} disabled={saving} style={{ width: '100%', marginTop: 4, padding: 14, background: '#007aff', color: '#fff', border: 'none', borderRadius: 13, fontSize: 15, fontWeight: 700, cursor: saving ? 'default' : 'pointer', ...FF }}>Simpan Supplier</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DRAWER: Tambah Nota */}
+      {billModal && (
+        <div onClick={() => setBillModal(null)} style={drawerOverlay}>
+          <div onClick={e => e.stopPropagation()} style={drawerPanel}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '0.5px solid #d1d1d6', position: 'sticky', top: 0, background: '#f2f2f7', zIndex: 1 }}>
+              <button onClick={() => setBillModal(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8e8e93', padding: 0, display: 'flex' }}><X size={22} /></button>
+              <p style={{ fontSize: 16, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>Nota Baru</p>
+              <button onClick={addBill} disabled={saving} style={{ background: 'none', border: 'none', cursor: saving ? 'default' : 'pointer', color: '#007aff', fontSize: 15, fontWeight: 700, ...FF }}>{saving ? '...' : 'Simpan'}</button>
+            </div>
+            <div style={{ padding: 18 }}>
+              <div style={{ ...card, padding: '12px 14px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 30, height: 30, borderRadius: 8, background: '#eef2ff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Building2 size={15} color="#5856d6" /></div>
+                <div style={{ fontSize: 14.5, fontWeight: 700, color: '#1c1c1e' }}>{billModal.name}</div>
+              </div>
+              <Field label="No. Nota"><input value={billForm.notaNumber} onChange={e => setBillForm(f => ({ ...f, notaNumber: e.target.value }))} placeholder="mis. INV-00123" style={inputStyle} /></Field>
+              <Field label="Jumlah Tagihan (Rp)"><input type="number" min="0" step="1000" value={billForm.amount} onChange={e => setBillForm(f => ({ ...f, amount: e.target.value }))} placeholder="0" style={inputStyle} /></Field>
+              <Field label="Tanggal Nota"><input type="date" value={billForm.billDate} onChange={e => setBillForm(f => ({ ...f, billDate: e.target.value }))} style={inputStyle} /></Field>
+              <Field label="Jatuh Tempo"><input type="date" value={billForm.dueDate} onChange={e => setBillForm(f => ({ ...f, dueDate: e.target.value }))} style={inputStyle} /></Field>
+              <Field label="Catatan (opsional)"><textarea value={billForm.note} onChange={e => setBillForm(f => ({ ...f, note: e.target.value }))} rows={2} placeholder="mis. udang 50kg + ongkir" style={{ ...inputStyle, resize: 'none', lineHeight: 1.5 }} /></Field>
+              <button onClick={addBill} disabled={saving} style={{ width: '100%', marginTop: 4, padding: 14, background: '#007aff', color: '#fff', border: 'none', borderRadius: 13, fontSize: 15, fontWeight: 700, cursor: saving ? 'default' : 'pointer', ...FF }}>Simpan Nota</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Konfirmasi hapus */}
+      {confirmDel && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+          <div style={{ background: 'white', borderRadius: 16, width: '100%', maxWidth: 300, textAlign: 'center', boxShadow: '0 20px 60px rgba(0,0,0,0.2)', overflow: 'hidden', ...FF }}>
+            <div style={{ padding: '24px 20px 16px' }}>
+              <p style={{ fontSize: 17, fontWeight: 700, color: '#1c1c1e', margin: '0 0 6px' }}>Hapus {confirmDel.type === 'supplier' ? 'Supplier?' : 'Nota?'}</p>
+              <p style={{ fontSize: 13.5, color: '#8e8e93', margin: 0, lineHeight: 1.5 }}>
+                {confirmDel.type === 'supplier' ? `${confirmDel.name} dan semua notanya akan dihapus.` : `${confirmDel.name} akan dihapus.`}
+              </p>
+            </div>
+            <div style={{ borderTop: '0.5px solid #f0f0f0' }}>
+              <button onClick={doDelete} style={{ display: 'block', width: '100%', padding: 13, background: 'none', border: 'none', cursor: 'pointer', fontSize: 16, fontWeight: 600, color: '#ff3b30', borderBottom: '0.5px solid #f0f0f0', ...FF }}>Hapus</button>
+              <button onClick={() => setConfirmDel(null)} style={{ display: 'block', width: '100%', padding: 13, background: 'none', border: 'none', cursor: 'pointer', fontSize: 16, color: '#007aff', ...FF }}>Batal</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
