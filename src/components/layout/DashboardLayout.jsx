@@ -21,6 +21,7 @@ const NAV_ITEMS = [
   { path: '/dashboard/profit',      label: 'Laba & Margin',  icon: Wallet,          feature: 'profit' },
   { path: '/dashboard/payment',     label: 'Payment',        icon: Wallet,          feature: 'payment' },
   { path: '/dashboard/expenses',    label: 'Pengeluaran',    icon: Receipt,         feature: 'expenses' },
+  { path: '/dashboard/payables',    label: 'Tagihan Supplier', icon: ClipboardList, feature: 'payables' },
   { path: '/dashboard/attendance',  label: 'Absensi',        icon: CalendarCheck,   feature: 'attendance' },
   { path: '/dashboard/employees',   label: 'Karyawan',       icon: Briefcase,       feature: 'settings' },
   { path: '/dashboard/products',    label: 'Produk & Harga', icon: Tag,             feature: 'products' },
@@ -41,6 +42,7 @@ const PAGE_TITLE = {
   '/dashboard/profit':      'Laporan Laba & Margin',
   '/dashboard/payment':     'Payment Vendor',
   '/dashboard/expenses':    'Pengeluaran Kirim',
+  '/dashboard/payables':    'Tagihan Supplier',
   '/dashboard/attendance':  'Absensi Karyawan',
   '/dashboard/employees':   'Karyawan',
   '/dashboard/products':    'Produk & Daftar Harga',
@@ -49,10 +51,18 @@ const PAGE_TITLE = {
 
 async function fetchNotifications() {
   try {
-    const [{ data: openDOs }, { data: draftSOs }] = await Promise.all([
+    const _now = new Date()
+    const _today = `${_now.getFullYear()}-${String(_now.getMonth()+1).padStart(2,'0')}-${String(_now.getDate()).padStart(2,'0')}`
+    const [{ data: openDOs }, { data: draftSOs }, { data: dueBills }] = await Promise.all([
       supabase.from('documents').select('id, number, client_name, status').eq('type', 'DO'),
       supabase.from('documents').select('id, number, client_name').eq('type', 'SO').eq('status', 'draft'),
+      supabase.from('supplier_bills').select('id, supplier_name, nota_number, amount, due_date').is('paid_at', null).lte('due_date', _today),
     ])
+    const billNotifs = (dueBills || []).map(b => ({
+      id: `b-${b.id}`, type: 'bill',
+      title: `Tagihan ${b.supplier_name || ''} jatuh tempo`,
+      desc:  `${b.nota_number ? 'Nota ' + b.nota_number + ' · ' : ''}Rp ${Math.round(Number(b.amount) || 0).toLocaleString('id-ID')}`,
+    }))
     const DO_STATUS_LABEL = { draft: 'Draft', pending: 'Menunggu', confirmed: 'Dikonfirmasi', dispatched: 'Dikirim — belum diterima vendor' }
     const doNotifs = (openDOs || [])
       .filter(d => !['delivered', 'received', 'cancelled'].includes(d.status))
@@ -66,7 +76,7 @@ async function fetchNotifications() {
       title: `SO ${d.number} menunggu`,
       desc:  d.client_name,
     }))
-    return [...doNotifs, ...orderNotifs]
+    return [...billNotifs, ...doNotifs, ...orderNotifs]
   } catch {
     return []
   }
@@ -139,6 +149,7 @@ function SidebarLink({ path, label, Icon, feature, hasPermission, onNavClick }) 
 }
 
 function NotifPanel({ notifs, onClose }) {
+  const billN   = notifs.filter(n => n.type === 'bill')
   const doN     = notifs.filter(n => n.type === 'do')
   const orderN  = notifs.filter(n => n.type === 'order')
   return (
@@ -155,6 +166,13 @@ function NotifPanel({ notifs, onClose }) {
         </div>
       ) : (
         <div style={{ maxHeight: 280, overflowY: 'auto' }}>
+          {billN.length > 0 && <p style={{ fontSize: 11, fontWeight: 600, color: '#ff3b30', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '8px 16px 4px' }}>Tagihan Jatuh Tempo</p>}
+          {billN.map(n => (
+            <div key={n.id} style={{ padding: '9px 16px', borderBottom: '0.5px solid #f9f9f9' }}>
+              <p style={{ fontSize: 13.5, fontWeight: 500, color: '#1c1c1e', margin: 0 }}>{n.title}</p>
+              <p style={{ fontSize: 12, color: '#8e8e93', marginTop: 2 }}>{n.desc}</p>
+            </div>
+          ))}
           {doN.length > 0 && <p style={{ fontSize: 11, fontWeight: 600, color: '#ff3b30', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '8px 16px 4px' }}>DO Belum Terkirim</p>}
           {doN.map(n => (
             <div key={n.id} style={{ padding: '9px 16px', borderBottom: '0.5px solid #f9f9f9' }}>
