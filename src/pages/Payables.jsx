@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
-import { Plus, X, Check, Trash2, Building2, FileText, AlertTriangle, ChevronRight } from 'lucide-react'
+import { Plus, X, Check, Trash2, Building2, FileText, AlertTriangle, ChevronRight, Edit2 } from 'lucide-react'
 
 const FF = { fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" }
 const MONTH_NAMES = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember']
@@ -251,6 +251,17 @@ export default function Payables() {
             const paidList = all.filter(b => b.paid_at).slice().sort((a, b) => (b.paid_at || '').localeCompare(a.paid_at || ''))
             const unpaid = supUnpaid(sup.id)
             const paidTotal = paidList.reduce((s, b) => s + (Number(b.amount) || 0), 0)
+            // Rekap per bulan (berdasarkan tanggal nota)
+            const monthMap = {}
+            all.forEach(b => {
+              const d = b.bill_date || b.due_date
+              const key = d ? d.slice(0, 7) : 'tanpa'
+              if (!monthMap[key]) monthMap[key] = { total: 0, unpaid: 0 }
+              const amt = Number(b.amount) || 0
+              monthMap[key].total += amt
+              if (!b.paid_at) monthMap[key].unpaid += amt
+            })
+            const monthList = Object.entries(monthMap).sort((a, b) => (a[0] === 'tanpa' ? 1 : b[0] === 'tanpa' ? -1 : b[0].localeCompare(a[0])))
             const billRow = (b, i, arr, done) => {
               const st = billStatus(b)
               const its = Array.isArray(b.items) ? b.items : []
@@ -273,6 +284,7 @@ export default function Payables() {
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                       <span style={{ fontSize: 14, fontWeight: 700, color: b.paid_at ? '#8e8e93' : '#1c1c1e', textDecoration: b.paid_at ? 'line-through' : 'none' }}>{fmtRp(b.amount)}</span>
+                      <button onClick={() => openEditBill(sup, b)} title="Edit nota" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8e8e93', padding: 2, display: 'flex' }}><Edit2 size={14} /></button>
                       <button onClick={() => togglePaid(b)} title={b.paid_at ? 'Batalkan lunas' : 'Tandai lunas'} style={{ width: 26, height: 26, borderRadius: 7, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: b.paid_at ? '#34c759' : '#eef7ff', color: b.paid_at ? '#fff' : '#007aff' }}><Check size={14} /></button>
                       <button onClick={() => setConfirmDel({ type: 'bill', id: b.id, name: b.nota_number ? `Nota ${b.nota_number}` : 'nota ini' })} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#e5a0a0', padding: 2, display: 'flex' }}><Trash2 size={14} /></button>
                     </div>
@@ -328,6 +340,27 @@ export default function Payables() {
                   </>
                 )}
 
+                {/* Rekap total per bulan (supplier ini) */}
+                {monthList.length > 0 && (
+                  <>
+                    <div onClick={() => setShowMonthly(s => ({ ...s, [sup.id]: !s[sup.id] }))} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', borderTop: '0.5px solid #f0f0f0', background: '#f6f8fc', cursor: 'pointer' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <ChevronRight size={14} color="#5856d6" style={{ transform: showMonthly[sup.id] ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s' }} />
+                        <span style={{ fontSize: 12.5, fontWeight: 600, color: '#5856d6' }}>Total per Bulan ({monthList.length})</span>
+                      </div>
+                    </div>
+                    {showMonthly[sup.id] && monthList.map(([key, v]) => (
+                      <div key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 16px 9px 38px', borderBottom: '0.5px solid #f6f6f6', background: '#fbfcff' }}>
+                        <span style={{ fontSize: 13, color: '#3c3c43' }}>{fmtMonthKey(key)}</span>
+                        <div style={{ textAlign: 'right' }}>
+                          <div style={{ fontSize: 13.5, fontWeight: 700, color: '#1c1c1e' }}>{fmtRp(v.total)}</div>
+                          {v.unpaid > 0 && <div style={{ fontSize: 10.5, color: '#ff3b30', fontWeight: 600 }}>belum lunas {fmtRp(v.unpaid)}</div>}
+                        </div>
+                      </div>
+                    ))}
+                  </>
+                )}
+
                 {/* Tambah nota */}
                 <div onClick={() => { setEditBill(null); setBillForm({ notaNumber: '', items: [{ ...EMPTY_ITEM }], amount: '', billDate: todayStr(), dueDate: '', tempoDays: '', note: '' }); setBillModal(sup) }} style={{ padding: '11px 16px', borderTop: '0.5px solid #f0f0f0', background: '#fafafa', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}>
                   <Plus size={15} color="#007aff" />
@@ -360,12 +393,12 @@ export default function Payables() {
 
       {/* DRAWER: Tambah Nota */}
       {billModal && (
-        <div onClick={() => setBillModal(null)} style={drawerOverlay}>
+        <div onClick={closeBill} style={drawerOverlay}>
           <div onClick={e => e.stopPropagation()} style={drawerPanel}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '0.5px solid #d1d1d6', position: 'sticky', top: 0, background: '#f2f2f7', zIndex: 1 }}>
-              <button onClick={() => setBillModal(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8e8e93', padding: 0, display: 'flex' }}><X size={22} /></button>
-              <p style={{ fontSize: 16, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>Nota Baru</p>
-              <button onClick={addBill} disabled={saving} style={{ background: 'none', border: 'none', cursor: saving ? 'default' : 'pointer', color: '#007aff', fontSize: 15, fontWeight: 700, ...FF }}>{saving ? '...' : 'Simpan'}</button>
+              <button onClick={closeBill} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8e8e93', padding: 0, display: 'flex' }}><X size={22} /></button>
+              <p style={{ fontSize: 16, fontWeight: 700, color: '#1c1c1e', margin: 0 }}>{editBill ? 'Edit Nota' : 'Nota Baru'}</p>
+              <button onClick={saveBill} disabled={saving} style={{ background: 'none', border: 'none', cursor: saving ? 'default' : 'pointer', color: '#007aff', fontSize: 15, fontWeight: 700, ...FF }}>{saving ? '...' : 'Simpan'}</button>
             </div>
             <div style={{ padding: 18 }}>
               <div style={{ ...card, padding: '12px 14px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -423,7 +456,7 @@ export default function Payables() {
                 )}
               </Field>
               <Field label="Catatan (opsional)"><textarea value={billForm.note} onChange={e => setBillForm(f => ({ ...f, note: e.target.value }))} rows={2} placeholder="mis. udang 50kg + ongkir" style={{ ...inputStyle, resize: 'none', lineHeight: 1.5 }} /></Field>
-              <button onClick={addBill} disabled={saving} style={{ width: '100%', marginTop: 4, padding: 14, background: '#007aff', color: '#fff', border: 'none', borderRadius: 13, fontSize: 15, fontWeight: 700, cursor: saving ? 'default' : 'pointer', ...FF }}>Simpan Nota</button>
+              <button onClick={saveBill} disabled={saving} style={{ width: '100%', marginTop: 4, padding: 14, background: '#007aff', color: '#fff', border: 'none', borderRadius: 13, fontSize: 15, fontWeight: 700, cursor: saving ? 'default' : 'pointer', ...FF }}>{editBill ? 'Simpan Perubahan' : 'Simpan Nota'}</button>
             </div>
           </div>
         </div>
