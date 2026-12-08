@@ -40,6 +40,11 @@ function fmtMonthKey(key) {
   const [y, m] = key.split('-').map(Number)
   return `${MONTH_NAMES[m - 1]} ${y}`
 }
+function addDays(dateStr, n) {
+  const base = dateStr ? new Date(dateStr + 'T00:00:00') : new Date()
+  base.setDate(base.getDate() + (parseInt(n) || 0))
+  return `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`
+}
 function lineTotal(it) { return (parseFloat(it.qty) || 0) * (parseFloat(it.price) || 0) }
 function itemsSum(items) { return (items || []).reduce((s, it) => s + lineTotal(it), 0) }
 const EMPTY_ITEM = { name: '', qty: '', price: '' }
@@ -52,8 +57,10 @@ export default function Payables() {
   const [supModal, setSupModal] = useState(false)
   const [supForm, setSupForm] = useState({ name: '', phone: '', note: '' })
   const [billModal, setBillModal] = useState(null) // supplier obj
-  const [billForm, setBillForm] = useState({ notaNumber: '', items: [{ ...EMPTY_ITEM }], amount: '', billDate: todayStr(), dueDate: '', note: '' })
+  const [editBill, setEditBill] = useState(null)   // bill yang lagi diedit (null = tambah baru)
+  const [billForm, setBillForm] = useState({ notaNumber: '', items: [{ ...EMPTY_ITEM }], amount: '', billDate: todayStr(), dueDate: '', tempoDays: '', note: '' })
   const [openBill, setOpenBill] = useState({}) // expand rincian item nota
+  const [showMonthly, setShowMonthly] = useState({}) // expand rekap bulanan per supplier
   const [saving, setSaving] = useState(false)
   const [confirmDel, setConfirmDel] = useState(null) // { type, id, name }
   const [showPaid, setShowPaid] = useState({}) // per-supplier: tampilkan riwayat lunas
@@ -111,7 +118,28 @@ export default function Payables() {
     setSupModal(false); setSupForm({ name: '', phone: '', note: '' })
   }
 
-  async function addBill() {
+  function closeBill() {
+    setBillModal(null); setEditBill(null)
+    setBillForm({ notaNumber: '', items: [{ ...EMPTY_ITEM }], amount: '', billDate: todayStr(), dueDate: '', tempoDays: '', note: '' })
+  }
+
+  function openEditBill(sup, b) {
+    const its = Array.isArray(b.items) && b.items.length
+      ? b.items.map(x => ({ name: x.name || '', qty: String(x.qty ?? ''), price: String(x.price ?? '') }))
+      : [{ ...EMPTY_ITEM }]
+    setBillForm({
+      notaNumber: b.nota_number || '',
+      items: its,
+      amount: (Array.isArray(b.items) && b.items.length) ? '' : String(b.amount ?? ''),
+      billDate: b.bill_date || todayStr(),
+      dueDate: b.due_date || '',
+      tempoDays: '',
+      note: b.note || '',
+    })
+    setEditBill(b); setBillModal(sup)
+  }
+
+  async function saveBill() {
     const sup = billModal
     if (!sup) return
     const validItems = (billForm.items || [])
@@ -129,11 +157,18 @@ export default function Payables() {
       due_date: billForm.dueDate || null,
       note: billForm.note.trim() || null,
     }
-    const { data, error } = await supabase.from('supplier_bills').insert(row).select().single()
-    setSaving(false)
-    if (error) { alert('Gagal menyimpan: ' + error.message); return }
-    setBills(p => [...p, data])
-    setBillModal(null); setBillForm({ notaNumber: '', items: [{ ...EMPTY_ITEM }], amount: '', billDate: todayStr(), dueDate: '', note: '' })
+    if (editBill) {
+      const { data, error } = await supabase.from('supplier_bills').update(row).eq('id', editBill.id).select().single()
+      setSaving(false)
+      if (error) { alert('Gagal menyimpan: ' + error.message); return }
+      setBills(p => p.map(x => x.id === editBill.id ? data : x))
+    } else {
+      const { data, error } = await supabase.from('supplier_bills').insert(row).select().single()
+      setSaving(false)
+      if (error) { alert('Gagal menyimpan: ' + error.message); return }
+      setBills(p => [...p, data])
+    }
+    closeBill()
   }
 
   async function togglePaid(b) {
@@ -294,7 +329,7 @@ export default function Payables() {
                 )}
 
                 {/* Tambah nota */}
-                <div onClick={() => { setBillForm({ notaNumber: '', items: [{ ...EMPTY_ITEM }], amount: '', billDate: todayStr(), dueDate: '', note: '' }); setBillModal(sup) }} style={{ padding: '11px 16px', borderTop: '0.5px solid #f0f0f0', background: '#fafafa', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}>
+                <div onClick={() => { setEditBill(null); setBillForm({ notaNumber: '', items: [{ ...EMPTY_ITEM }], amount: '', billDate: todayStr(), dueDate: '', tempoDays: '', note: '' }); setBillModal(sup) }} style={{ padding: '11px 16px', borderTop: '0.5px solid #f0f0f0', background: '#fafafa', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}>
                   <Plus size={15} color="#007aff" />
                   <span style={{ fontSize: 13.5, color: '#007aff', fontWeight: 600 }}>Tambah Nota / Tagihan</span>
                 </div>
@@ -374,8 +409,19 @@ export default function Payables() {
 
               <Field label="Atau Total Manual (kalau tanpa rincian produk)"><input type="number" min="0" step="1000" value={billForm.amount} onChange={e => setBillForm(f => ({ ...f, amount: e.target.value }))} placeholder="0" style={inputStyle} disabled={itemsSum(billForm.items) > 0} /></Field>
 
-              <Field label="Tanggal Nota"><input type="date" value={billForm.billDate} onChange={e => setBillForm(f => ({ ...f, billDate: e.target.value }))} style={inputStyle} /></Field>
-              <Field label="Jatuh Tempo"><input type="date" value={billForm.dueDate} onChange={e => setBillForm(f => ({ ...f, dueDate: e.target.value }))} style={inputStyle} /></Field>
+              <Field label="Tanggal Nota"><input type="date" value={billForm.billDate} onChange={e => setBillForm(f => ({ ...f, billDate: e.target.value, dueDate: f.tempoDays ? addDays(e.target.value, f.tempoDays) : f.dueDate }))} style={inputStyle} /></Field>
+              <Field label="Jatuh Tempo">
+                <select value={billForm.tempoDays} onChange={e => { const d = e.target.value; setBillForm(f => ({ ...f, tempoDays: d, dueDate: d ? addDays(f.billDate, d) : f.dueDate })) }} style={{ ...inputStyle, appearance: 'auto' }}>
+                  <option value="">Pilih tempo (hari)…</option>
+                  {Array.from({ length: 30 }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n} hari</option>)}
+                </select>
+                <input type="date" value={billForm.dueDate} onChange={e => setBillForm(f => ({ ...f, dueDate: e.target.value, tempoDays: '' }))} style={{ ...inputStyle, marginTop: 8 }} />
+                {billForm.dueDate && (
+                  <p style={{ fontSize: 11.5, color: '#8e8e93', margin: '6px 2px 0' }}>
+                    Jatuh tempo: <b style={{ color: '#1c1c1e' }}>{fmtDate(billForm.dueDate)}</b>{billForm.tempoDays ? ` (${billForm.tempoDays} hari dari tanggal nota)` : ''}
+                  </p>
+                )}
+              </Field>
               <Field label="Catatan (opsional)"><textarea value={billForm.note} onChange={e => setBillForm(f => ({ ...f, note: e.target.value }))} rows={2} placeholder="mis. udang 50kg + ongkir" style={{ ...inputStyle, resize: 'none', lineHeight: 1.5 }} /></Field>
               <button onClick={addBill} disabled={saving} style={{ width: '100%', marginTop: 4, padding: 14, background: '#007aff', color: '#fff', border: 'none', borderRadius: 13, fontSize: 15, fontWeight: 700, cursor: saving ? 'default' : 'pointer', ...FF }}>Simpan Nota</button>
             </div>
