@@ -40,6 +40,9 @@ function fmtMonthKey(key) {
   const [y, m] = key.split('-').map(Number)
   return `${MONTH_NAMES[m - 1]} ${y}`
 }
+function lineTotal(it) { return (parseFloat(it.qty) || 0) * (parseFloat(it.price) || 0) }
+function itemsSum(items) { return (items || []).reduce((s, it) => s + lineTotal(it), 0) }
+const EMPTY_ITEM = { name: '', qty: '', price: '' }
 
 export default function Payables() {
   const [suppliers, setSuppliers] = useState([])
@@ -49,7 +52,8 @@ export default function Payables() {
   const [supModal, setSupModal] = useState(false)
   const [supForm, setSupForm] = useState({ name: '', phone: '', note: '' })
   const [billModal, setBillModal] = useState(null) // supplier obj
-  const [billForm, setBillForm] = useState({ notaNumber: '', amount: '', billDate: todayStr(), dueDate: '', note: '' })
+  const [billForm, setBillForm] = useState({ notaNumber: '', items: [{ ...EMPTY_ITEM }], amount: '', billDate: todayStr(), dueDate: '', note: '' })
+  const [openBill, setOpenBill] = useState({}) // expand rincian item nota
   const [saving, setSaving] = useState(false)
   const [confirmDel, setConfirmDel] = useState(null) // { type, id, name }
   const [showPaid, setShowPaid] = useState({}) // per-supplier: tampilkan riwayat lunas
@@ -110,13 +114,17 @@ export default function Payables() {
   async function addBill() {
     const sup = billModal
     if (!sup) return
-    const amt = parseFloat(billForm.amount)
-    if (isNaN(amt) || amt <= 0) { alert('Isi jumlah tagihan nota'); return }
+    const validItems = (billForm.items || [])
+      .filter(it => (it.name || '').trim() !== '' || parseFloat(it.qty) || parseFloat(it.price))
+      .map(it => ({ name: (it.name || '').trim(), qty: parseFloat(it.qty) || 0, price: parseFloat(it.price) || 0 }))
+    const total = validItems.length ? validItems.reduce((s, it) => s + it.qty * it.price, 0) : parseFloat(billForm.amount)
+    if (isNaN(total) || total <= 0) { alert('Isi daftar produk atau total tagihan'); return }
     setSaving(true)
     const row = {
       supplier_id: sup.id, supplier_name: sup.name,
       nota_number: billForm.notaNumber.trim() || null,
-      amount: amt,
+      amount: total,
+      items: validItems.length ? validItems : null,
       bill_date: billForm.billDate || null,
       due_date: billForm.dueDate || null,
       note: billForm.note.trim() || null,
@@ -125,7 +133,7 @@ export default function Payables() {
     setSaving(false)
     if (error) { alert('Gagal menyimpan: ' + error.message); return }
     setBills(p => [...p, data])
-    setBillModal(null); setBillForm({ notaNumber: '', amount: '', billDate: todayStr(), dueDate: '', note: '' })
+    setBillModal(null); setBillForm({ notaNumber: '', items: [{ ...EMPTY_ITEM }], amount: '', billDate: todayStr(), dueDate: '', note: '' })
   }
 
   async function togglePaid(b) {
@@ -210,24 +218,40 @@ export default function Payables() {
             const paidTotal = paidList.reduce((s, b) => s + (Number(b.amount) || 0), 0)
             const billRow = (b, i, arr, done) => {
               const st = billStatus(b)
+              const its = Array.isArray(b.items) ? b.items : []
+              const expanded = openBill[b.id]
               return (
-                <div key={b.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px', borderBottom: i < arr.length - 1 ? '0.5px solid #f6f6f6' : 'none', background: done ? '#fbfcfb' : 'transparent' }}>
-                  <div style={{ width: 30, height: 30, borderRadius: 8, background: st.overdue ? '#fff0f0' : done ? '#f0fdf4' : '#f2f2f7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    {done ? <Check size={14} color="#1b7a5a" /> : st.overdue ? <AlertTriangle size={14} color="#ff3b30" /> : <FileText size={14} color="#8e8e93" />}
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: '#1c1c1e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {b.nota_number ? `Nota ${b.nota_number}` : 'Nota —'}{b.note ? ` · ${b.note}` : ''}
+                <div key={b.id} style={{ borderBottom: i < arr.length - 1 ? '0.5px solid #f6f6f6' : 'none', background: done ? '#fbfcfb' : 'transparent' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px' }}>
+                    <div style={{ width: 30, height: 30, borderRadius: 8, background: st.overdue ? '#fff0f0' : done ? '#f0fdf4' : '#f2f2f7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      {done ? <Check size={14} color="#1b7a5a" /> : st.overdue ? <AlertTriangle size={14} color="#ff3b30" /> : <FileText size={14} color="#8e8e93" />}
                     </div>
-                    <div style={{ marginTop: 3 }}>
-                      <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 6, background: st.bg, color: st.col }}>{done ? `Lunas ${fmtDate(b.paid_at)}` : st.label}</span>
+                    <div onClick={its.length ? () => setOpenBill(s => ({ ...s, [b.id]: !s[b.id] })) : undefined} style={{ flex: 1, minWidth: 0, cursor: its.length ? 'pointer' : 'default' }}>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: '#1c1c1e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 5 }}>
+                        {its.length > 0 && <ChevronRight size={13} color="#8e8e93" style={{ transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s', flexShrink: 0 }} />}
+                        {b.nota_number ? `Nota ${b.nota_number}` : 'Nota —'}{b.note ? ` · ${b.note}` : ''}
+                      </div>
+                      <div style={{ marginTop: 3, display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 6, background: st.bg, color: st.col }}>{done ? `Lunas ${fmtDate(b.paid_at)}` : st.label}</span>
+                        {its.length > 0 && <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 6, background: '#eef2ff', color: '#5856d6' }}>{its.length} jenis</span>}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <span style={{ fontSize: 14, fontWeight: 700, color: b.paid_at ? '#8e8e93' : '#1c1c1e', textDecoration: b.paid_at ? 'line-through' : 'none' }}>{fmtRp(b.amount)}</span>
+                      <button onClick={() => togglePaid(b)} title={b.paid_at ? 'Batalkan lunas' : 'Tandai lunas'} style={{ width: 26, height: 26, borderRadius: 7, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: b.paid_at ? '#34c759' : '#eef7ff', color: b.paid_at ? '#fff' : '#007aff' }}><Check size={14} /></button>
+                      <button onClick={() => setConfirmDel({ type: 'bill', id: b.id, name: b.nota_number ? `Nota ${b.nota_number}` : 'nota ini' })} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#e5a0a0', padding: 2, display: 'flex' }}><Trash2 size={14} /></button>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                    <span style={{ fontSize: 14, fontWeight: 700, color: b.paid_at ? '#8e8e93' : '#1c1c1e', textDecoration: b.paid_at ? 'line-through' : 'none' }}>{fmtRp(b.amount)}</span>
-                    <button onClick={() => togglePaid(b)} title={b.paid_at ? 'Batalkan lunas' : 'Tandai lunas'} style={{ width: 26, height: 26, borderRadius: 7, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: b.paid_at ? '#34c759' : '#eef7ff', color: b.paid_at ? '#fff' : '#007aff' }}><Check size={14} /></button>
-                    <button onClick={() => setConfirmDel({ type: 'bill', id: b.id, name: b.nota_number ? `Nota ${b.nota_number}` : 'nota ini' })} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#e5a0a0', padding: 2, display: 'flex' }}><Trash2 size={14} /></button>
-                  </div>
+                  {expanded && its.length > 0 && (
+                    <div style={{ padding: '2px 16px 12px 56px', background: '#fafafa' }}>
+                      {its.map((it, k) => (
+                        <div key={k} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '5px 0', borderBottom: k < its.length - 1 ? '0.5px solid #f0f0f0' : 'none' }}>
+                          <span style={{ fontSize: 12.5, color: '#3c3c43', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.name || '—'} <span style={{ color: '#aeaeb2' }}>({it.qty} × {fmtRp(it.price)})</span></span>
+                          <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1c1c1e', flexShrink: 0 }}>{fmtRp((Number(it.qty) || 0) * (Number(it.price) || 0))}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )
             }
@@ -270,7 +294,7 @@ export default function Payables() {
                 )}
 
                 {/* Tambah nota */}
-                <div onClick={() => { setBillForm({ notaNumber: '', amount: '', billDate: todayStr(), dueDate: '', note: '' }); setBillModal(sup) }} style={{ padding: '11px 16px', borderTop: '0.5px solid #f0f0f0', background: '#fafafa', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}>
+                <div onClick={() => { setBillForm({ notaNumber: '', items: [{ ...EMPTY_ITEM }], amount: '', billDate: todayStr(), dueDate: '', note: '' }); setBillModal(sup) }} style={{ padding: '11px 16px', borderTop: '0.5px solid #f0f0f0', background: '#fafafa', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}>
                   <Plus size={15} color="#007aff" />
                   <span style={{ fontSize: 13.5, color: '#007aff', fontWeight: 600 }}>Tambah Nota / Tagihan</span>
                 </div>
@@ -314,7 +338,42 @@ export default function Payables() {
                 <div style={{ fontSize: 14.5, fontWeight: 700, color: '#1c1c1e' }}>{billModal.name}</div>
               </div>
               <Field label="No. Nota"><input value={billForm.notaNumber} onChange={e => setBillForm(f => ({ ...f, notaNumber: e.target.value }))} placeholder="mis. INV-00123" style={inputStyle} /></Field>
-              <Field label="Jumlah Tagihan (Rp)"><input type="number" min="0" step="1000" value={billForm.amount} onChange={e => setBillForm(f => ({ ...f, amount: e.target.value }))} placeholder="0" style={inputStyle} /></Field>
+
+              {/* Daftar produk: nama, qty, harga → subtotal per jenis */}
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ fontSize: 12, fontWeight: 600, color: '#6e6e73', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: 6, paddingLeft: 2 }}>Daftar Produk</label>
+                <div style={{ ...card, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {billForm.items.map((it, idx) => {
+                    const sub = lineTotal(it)
+                    return (
+                      <div key={idx} style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingBottom: 8, borderBottom: idx < billForm.items.length - 1 ? '0.5px solid #f0f0f0' : 'none' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <input value={it.name} onChange={e => setBillForm(f => ({ ...f, items: f.items.map((x, i) => i === idx ? { ...x, name: e.target.value } : x) }))} placeholder="Nama produk" style={{ ...inputStyle, flex: 1, padding: '9px 10px' }} />
+                          {billForm.items.length > 1 && (
+                            <button onClick={() => setBillForm(f => ({ ...f, items: f.items.filter((_, i) => i !== idx) }))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#e5a0a0', padding: 4, display: 'flex' }}><X size={16} /></button>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <input type="number" min="0" step="0.1" value={it.qty} onChange={e => setBillForm(f => ({ ...f, items: f.items.map((x, i) => i === idx ? { ...x, qty: e.target.value } : x) }))} placeholder="Qty" style={{ ...inputStyle, width: 70, padding: '9px 8px', textAlign: 'center' }} />
+                          <span style={{ fontSize: 13, color: '#8e8e93' }}>×</span>
+                          <input type="number" min="0" step="1000" value={it.price} onChange={e => setBillForm(f => ({ ...f, items: f.items.map((x, i) => i === idx ? { ...x, price: e.target.value } : x) }))} placeholder="Harga" style={{ ...inputStyle, flex: 1, padding: '9px 10px', textAlign: 'right' }} />
+                          <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1c1c1e', minWidth: 72, textAlign: 'right' }}>{fmtRp(sub)}</span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                  <button onClick={() => setBillForm(f => ({ ...f, items: [...f.items, { ...EMPTY_ITEM }] }))} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#eef7ff', border: 'none', borderRadius: 9, padding: '9px', color: '#007aff', fontSize: 13.5, fontWeight: 600, cursor: 'pointer', ...FF }}>
+                    <Plus size={15} /> Tambah Produk
+                  </button>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 8, padding: '0 4px' }}>
+                  <span style={{ fontSize: 13.5, fontWeight: 700, color: '#1c1c1e' }}>Total Nota</span>
+                  <span style={{ fontSize: 16, fontWeight: 800, color: '#007aff' }}>{fmtRp(itemsSum(billForm.items))}</span>
+                </div>
+              </div>
+
+              <Field label="Atau Total Manual (kalau tanpa rincian produk)"><input type="number" min="0" step="1000" value={billForm.amount} onChange={e => setBillForm(f => ({ ...f, amount: e.target.value }))} placeholder="0" style={inputStyle} disabled={itemsSum(billForm.items) > 0} /></Field>
+
               <Field label="Tanggal Nota"><input type="date" value={billForm.billDate} onChange={e => setBillForm(f => ({ ...f, billDate: e.target.value }))} style={inputStyle} /></Field>
               <Field label="Jatuh Tempo"><input type="date" value={billForm.dueDate} onChange={e => setBillForm(f => ({ ...f, dueDate: e.target.value }))} style={inputStyle} /></Field>
               <Field label="Catatan (opsional)"><textarea value={billForm.note} onChange={e => setBillForm(f => ({ ...f, note: e.target.value }))} rows={2} placeholder="mis. udang 50kg + ongkir" style={{ ...inputStyle, resize: 'none', lineHeight: 1.5 }} /></Field>
