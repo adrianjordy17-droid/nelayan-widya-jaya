@@ -45,6 +45,23 @@ function addDays(dateStr, n) {
   base.setDate(base.getDate() + (parseInt(n) || 0))
   return `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`
 }
+// Kelompokkan nota per bulan (pakai tgl nota, fallback jatuh tempo), bulan terbaru di atas,
+// di dalam tiap bulan urut per tanggal (terbaru dulu).
+function groupBillsByMonth(list) {
+  const m = {}
+  list.forEach(b => {
+    const d = b.bill_date || b.due_date
+    const key = d ? d.slice(0, 7) : 'tanpa'
+    ;(m[key] = m[key] || []).push(b)
+  })
+  return Object.entries(m)
+    .sort((a, b) => (a[0] === 'tanpa' ? 1 : b[0] === 'tanpa' ? -1 : b[0].localeCompare(a[0])))
+    .map(([key, items]) => ({
+      key,
+      total: items.reduce((s, b) => s + (Number(b.amount) || 0), 0),
+      items: items.slice().sort((a, b) => ((b.bill_date || b.due_date || '').localeCompare(a.bill_date || a.due_date || ''))),
+    }))
+}
 function lineTotal(it) { return (parseFloat(it.qty) || 0) * (parseFloat(it.price) || 0) }
 function itemsSum(items) { return (items || []).reduce((s, it) => s + lineTotal(it), 0) }
 const EMPTY_ITEM = { name: '', qty: '', price: '' }
@@ -64,6 +81,8 @@ export default function Payables() {
   const [saving, setSaving] = useState(false)
   const [confirmDel, setConfirmDel] = useState(null) // { type, id, name }
   const [showPaid, setShowPaid] = useState({}) // per-supplier: tampilkan riwayat lunas
+  const [payRpt, setPayRpt] = useState(false)       // buka/tutup laporan pembayaran
+  const [payRptMonth, setPayRptMonth] = useState({}) // expand per-bulan di laporan
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -104,6 +123,31 @@ export default function Payables() {
       m[key] = (m[key] || 0) + (Number(b.amount) || 0)
     })
     return Object.entries(m).sort((a, b) => (a[0] === 'tanpa' ? 1 : b[0] === 'tanpa' ? -1 : a[0].localeCompare(b[0])))
+  }, [bills])
+
+  // Laporan utang yang SUDAH dibayar: per bulan → per tanggal/hari (berdasarkan tgl dibayar)
+  const paidReport = useMemo(() => {
+    const paid = bills.filter(b => b.paid_at)
+    const months = {}
+    paid.forEach(b => {
+      const key = (b.paid_at || '').slice(0, 7)
+      if (!months[key]) months[key] = { total: 0, days: {} }
+      const amt = Number(b.amount) || 0
+      months[key].total += amt
+      const day = b.paid_at
+      if (!months[key].days[day]) months[key].days[day] = { total: 0, items: [] }
+      months[key].days[day].total += amt
+      months[key].days[day].items.push(b)
+    })
+    const monthList = Object.entries(months)
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([key, v]) => ({
+        key, total: v.total,
+        days: Object.entries(v.days)
+          .sort((a, b) => b[0].localeCompare(a[0]))
+          .map(([day, dv]) => ({ day, total: dv.total, items: dv.items })),
+      }))
+    return { monthList, grandPaid: paid.reduce((s, b) => s + (Number(b.amount) || 0), 0), count: paid.length }
   }, [bills])
 
   async function addSupplier() {
@@ -234,6 +278,53 @@ export default function Payables() {
         </div>
       )}
 
+      {/* Laporan pembayaran (utang yang sudah dibayar) per bulan → per tanggal */}
+      {!loading && paidReport.count > 0 && (
+        <div style={{ ...card, marginBottom: 14, overflow: 'hidden' }}>
+          <div onClick={() => setPayRpt(v => !v)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', cursor: 'pointer' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <ChevronRight size={16} color="#1b7a5a" style={{ transform: payRpt ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s' }} />
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: '#1c1c1e' }}>Laporan Pembayaran (Lunas)</div>
+                <div style={{ fontSize: 11.5, color: '#8e8e93', marginTop: 1 }}>{paidReport.count} nota dibayar · per bulan &amp; per tanggal</div>
+              </div>
+            </div>
+            <span style={{ fontSize: 15, fontWeight: 800, color: '#1b7a5a' }}>{fmtRp(paidReport.grandPaid)}</span>
+          </div>
+
+          {payRpt && paidReport.monthList.map(mo => (
+            <div key={mo.key} style={{ borderTop: '0.5px solid #f0f0f0' }}>
+              {/* Baris bulan */}
+              <div onClick={() => setPayRptMonth(s => ({ ...s, [mo.key]: !s[mo.key] }))} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '11px 18px', background: '#f0fdf7', cursor: 'pointer' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <ChevronRight size={14} color="#1b7a5a" style={{ transform: payRptMonth[mo.key] ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s' }} />
+                  <span style={{ fontSize: 13.5, fontWeight: 700, color: '#1c1c1e' }}>{fmtMonthKey(mo.key)}</span>
+                </div>
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: '#1b7a5a' }}>{fmtRp(mo.total)}</span>
+              </div>
+
+              {/* Rincian per tanggal */}
+              {payRptMonth[mo.key] && mo.days.map(dy => (
+                <div key={dy.day} style={{ padding: '9px 18px 9px 40px', borderTop: '0.5px solid #f6f6f6' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: '#3c3c43' }}>{fmtDate(dy.day)}</span>
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1b7a5a' }}>{fmtRp(dy.total)}</span>
+                  </div>
+                  {dy.items.map(b => (
+                    <div key={b.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '3px 0' }}>
+                      <span style={{ fontSize: 12, color: '#6e6e73', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {b.supplier_name || '—'}{b.nota_number ? ` · Nota ${b.nota_number}` : ''}
+                      </span>
+                      <span style={{ fontSize: 12, fontWeight: 600, color: '#8e8e93', flexShrink: 0 }}>{fmtRp(b.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* List supplier */}
       {loading ? (
         <div style={{ ...card, textAlign: 'center', color: '#c7c7cc', fontSize: 13, padding: '40px' }}>Memuat…</div>
@@ -247,8 +338,10 @@ export default function Payables() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {suppliers.map(sup => {
             const all = billsBySup[sup.id] || []
-            const unpaidList = all.filter(b => !b.paid_at).slice().sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''))
-            const paidList = all.filter(b => b.paid_at).slice().sort((a, b) => (b.paid_at || '').localeCompare(a.paid_at || ''))
+            const unpaidList = all.filter(b => !b.paid_at)
+            const unpaidGroups = groupBillsByMonth(unpaidList)
+            const paidList = all.filter(b => b.paid_at)
+            const paidGroups = groupBillsByMonth(paidList)
             const unpaid = supUnpaid(sup.id)
             const paidTotal = paidList.reduce((s, b) => s + (Number(b.amount) || 0), 0)
             // Rekap per bulan (berdasarkan tanggal nota)
@@ -277,7 +370,8 @@ export default function Payables() {
                         {its.length > 0 && <ChevronRight size={13} color="#8e8e93" style={{ transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s', flexShrink: 0 }} />}
                         {b.nota_number ? `Nota ${b.nota_number}` : 'Nota —'}{b.note ? ` · ${b.note}` : ''}
                       </div>
-                      <div style={{ marginTop: 3, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div style={{ marginTop: 3, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        {b.bill_date && <span style={{ fontSize: 10.5, color: '#aeaeb2', fontWeight: 500 }}>🗓 {fmtDate(b.bill_date)}</span>}
                         <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 6, background: st.bg, color: st.col }}>{done ? `Lunas ${fmtDate(b.paid_at)}` : st.label}</span>
                         {its.length > 0 && <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 6, background: '#eef2ff', color: '#5856d6' }}>{its.length} jenis</span>}
                       </div>
@@ -302,6 +396,12 @@ export default function Payables() {
                 </div>
               )
             }
+            const monthHead = (key, total, done) => (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 16px', background: '#fcfcfd', borderBottom: '0.5px solid #f0f0f0' }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#8e8e93', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{fmtMonthKey(key)}</span>
+                <span style={{ fontSize: 11.5, fontWeight: 700, color: done ? '#1b7a5a' : '#6e6e73' }}>{fmtRp(total)}</span>
+              </div>
+            )
             return (
               <div key={sup.id} style={{ ...card, padding: 0, overflow: 'hidden' }}>
                 {/* Header supplier */}
@@ -321,10 +421,15 @@ export default function Payables() {
                   </div>
                 </div>
 
-                {/* Nota belum lunas */}
+                {/* Nota belum lunas — dikelompokkan per bulan, urut per tanggal */}
                 {unpaidList.length === 0 ? (
                   <div style={{ padding: '16px', textAlign: 'center', color: '#8e8e93', fontSize: 13 }}>{paidList.length > 0 ? 'Semua nota sudah lunas 🎉' : 'Belum ada nota'}</div>
-                ) : unpaidList.map((b, i) => billRow(b, i, unpaidList, false))}
+                ) : unpaidGroups.map(g => (
+                  <div key={g.key}>
+                    {monthHead(g.key, g.total, false)}
+                    {g.items.map((b, i) => billRow(b, i, g.items, false))}
+                  </div>
+                ))}
 
                 {/* Riwayat lunas (dipisah, bisa dibuka-tutup) */}
                 {paidList.length > 0 && (
@@ -336,7 +441,12 @@ export default function Payables() {
                       </div>
                       <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1b7a5a' }}>{fmtRp(paidTotal)}</span>
                     </div>
-                    {showPaid[sup.id] && paidList.map((b, i) => billRow(b, i, paidList, true))}
+                    {showPaid[sup.id] && paidGroups.map(g => (
+                      <div key={g.key}>
+                        {monthHead(g.key, g.total, true)}
+                        {g.items.map((b, i) => billRow(b, i, g.items, true))}
+                      </div>
+                    ))}
                   </>
                 )}
 
