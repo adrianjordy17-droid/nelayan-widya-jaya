@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
-import { Plus, X, Check, Trash2, Building2, FileText, AlertTriangle } from 'lucide-react'
+import { Plus, X, Check, Trash2, Building2, FileText, AlertTriangle, ChevronRight } from 'lucide-react'
 
 const FF = { fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" }
 const MONTH_NAMES = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember']
@@ -24,6 +24,23 @@ const card = { background: '#fff', borderRadius: 16, boxShadow: '0 1px 3px rgba(
 const drawerOverlay = { position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'stretch', justifyContent: 'flex-end' }
 const drawerPanel = { background: '#f2f2f7', width: '100%', maxWidth: 440, height: '100vh', overflowY: 'auto', boxShadow: '-8px 0 32px rgba(0,0,0,0.18)', animation: 'nwjSlideInRight 0.25s ease', ...FF }
 
+// PENTING: komponen ini HARUS di luar Payables. Kalau didefinisikan di dalam,
+// tiap ketik 1 huruf input-nya remount & fokus hilang.
+const inputStyle = { width: '100%', border: '1px solid #e5e5ea', borderRadius: 10, padding: '11px 12px', fontSize: 15, ...FF, color: '#1c1c1e', background: '#fff', outline: 'none' }
+function Field({ label, children }) {
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <label style={{ fontSize: 12, fontWeight: 600, color: '#6e6e73', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: 6, paddingLeft: 2 }}>{label}</label>
+      {children}
+    </div>
+  )
+}
+function fmtMonthKey(key) {
+  if (!key || key === 'tanpa') return 'Tanpa jatuh tempo'
+  const [y, m] = key.split('-').map(Number)
+  return `${MONTH_NAMES[m - 1]} ${y}`
+}
+
 export default function Payables() {
   const [suppliers, setSuppliers] = useState([])
   const [bills, setBills] = useState([])
@@ -35,6 +52,7 @@ export default function Payables() {
   const [billForm, setBillForm] = useState({ notaNumber: '', amount: '', billDate: todayStr(), dueDate: '', note: '' })
   const [saving, setSaving] = useState(false)
   const [confirmDel, setConfirmDel] = useState(null) // { type, id, name }
+  const [showPaid, setShowPaid] = useState({}) // per-supplier: tampilkan riwayat lunas
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -65,6 +83,17 @@ export default function Payables() {
   const supUnpaid = (sid) => (billsBySup[sid] || []).filter(b => !b.paid_at).reduce((s, b) => s + (Number(b.amount) || 0), 0)
   const grandUnpaid = bills.filter(b => !b.paid_at).reduce((s, b) => s + (Number(b.amount) || 0), 0)
   const overdueCount = bills.filter(b => !b.paid_at && b.due_date && daysUntil(b.due_date) <= 0).length
+
+  // Total utang belum lunas per bulan (berdasarkan jatuh tempo)
+  const byMonth = useMemo(() => {
+    const m = {}
+    bills.filter(b => !b.paid_at).forEach(b => {
+      const d = b.due_date || b.bill_date
+      const key = d ? d.slice(0, 7) : 'tanpa'
+      m[key] = (m[key] || 0) + (Number(b.amount) || 0)
+    })
+    return Object.entries(m).sort((a, b) => (a[0] === 'tanpa' ? 1 : b[0] === 'tanpa' ? -1 : a[0].localeCompare(b[0])))
+  }, [bills])
 
   async function addSupplier() {
     if (!supForm.name.trim()) { alert('Isi nama PT / supplier'); return }
@@ -120,14 +149,6 @@ export default function Payables() {
     setConfirmDel(null)
   }
 
-  const Field = ({ label, children }) => (
-    <div style={{ marginBottom: 14 }}>
-      <label style={{ fontSize: 12, fontWeight: 600, color: '#6e6e73', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: 6, paddingLeft: 2 }}>{label}</label>
-      {children}
-    </div>
-  )
-  const inputStyle = { width: '100%', border: '1px solid #e5e5ea', borderRadius: 10, padding: '11px 12px', fontSize: 15, ...FF, color: '#1c1c1e', background: '#fff', outline: 'none' }
-
   return (
     <div style={{ maxWidth: 760, margin: '0 auto', ...FF }}>
 
@@ -157,6 +178,19 @@ export default function Payables() {
         </div>
       </div>
 
+      {/* Total utang per bulan */}
+      {!loading && byMonth.length > 0 && (
+        <div style={{ ...card, padding: '14px 18px', marginBottom: 14 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: '#1c1c1e', marginBottom: 10 }}>Total Utang per Bulan (jatuh tempo)</div>
+          {byMonth.map(([key, total], i) => (
+            <div key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 0', borderBottom: i < byMonth.length - 1 ? '1px solid #f6f6f6' : 'none' }}>
+              <span style={{ fontSize: 13.5, color: '#3c3c43' }}>{fmtMonthKey(key)}</span>
+              <span style={{ fontSize: 14, fontWeight: 700, color: '#ff3b30' }}>{fmtRp(total)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* List supplier */}
       {loading ? (
         <div style={{ ...card, textAlign: 'center', color: '#c7c7cc', fontSize: 13, padding: '40px' }}>Memuat…</div>
@@ -169,11 +203,34 @@ export default function Payables() {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {suppliers.map(sup => {
-            const list = (billsBySup[sup.id] || []).slice().sort((a, b) => {
-              if (!!a.paid_at !== !!b.paid_at) return a.paid_at ? 1 : -1
-              return (a.due_date || '').localeCompare(b.due_date || '')
-            })
+            const all = billsBySup[sup.id] || []
+            const unpaidList = all.filter(b => !b.paid_at).slice().sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''))
+            const paidList = all.filter(b => b.paid_at).slice().sort((a, b) => (b.paid_at || '').localeCompare(a.paid_at || ''))
             const unpaid = supUnpaid(sup.id)
+            const paidTotal = paidList.reduce((s, b) => s + (Number(b.amount) || 0), 0)
+            const billRow = (b, i, arr, done) => {
+              const st = billStatus(b)
+              return (
+                <div key={b.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px', borderBottom: i < arr.length - 1 ? '0.5px solid #f6f6f6' : 'none', background: done ? '#fbfcfb' : 'transparent' }}>
+                  <div style={{ width: 30, height: 30, borderRadius: 8, background: st.overdue ? '#fff0f0' : done ? '#f0fdf4' : '#f2f2f7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    {done ? <Check size={14} color="#1b7a5a" /> : st.overdue ? <AlertTriangle size={14} color="#ff3b30" /> : <FileText size={14} color="#8e8e93" />}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: '#1c1c1e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {b.nota_number ? `Nota ${b.nota_number}` : 'Nota —'}{b.note ? ` · ${b.note}` : ''}
+                    </div>
+                    <div style={{ marginTop: 3 }}>
+                      <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 6, background: st.bg, color: st.col }}>{done ? `Lunas ${fmtDate(b.paid_at)}` : st.label}</span>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    <span style={{ fontSize: 14, fontWeight: 700, color: b.paid_at ? '#8e8e93' : '#1c1c1e', textDecoration: b.paid_at ? 'line-through' : 'none' }}>{fmtRp(b.amount)}</span>
+                    <button onClick={() => togglePaid(b)} title={b.paid_at ? 'Batalkan lunas' : 'Tandai lunas'} style={{ width: 26, height: 26, borderRadius: 7, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: b.paid_at ? '#34c759' : '#eef7ff', color: b.paid_at ? '#fff' : '#007aff' }}><Check size={14} /></button>
+                    <button onClick={() => setConfirmDel({ type: 'bill', id: b.id, name: b.nota_number ? `Nota ${b.nota_number}` : 'nota ini' })} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#e5a0a0', padding: 2, display: 'flex' }}><Trash2 size={14} /></button>
+                  </div>
+                </div>
+              )
+            }
             return (
               <div key={sup.id} style={{ ...card, padding: 0, overflow: 'hidden' }}>
                 {/* Header supplier */}
@@ -184,7 +241,7 @@ export default function Payables() {
                     </div>
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 15, fontWeight: 700, color: '#1c1c1e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sup.name}</div>
-                      <div style={{ fontSize: 11.5, color: '#8e8e93' }}>{sup.phone ? sup.phone + ' · ' : ''}{list.filter(b => !b.paid_at).length} nota belum lunas</div>
+                      <div style={{ fontSize: 11.5, color: '#8e8e93' }}>{sup.phone ? sup.phone + ' · ' : ''}{unpaidList.length} nota belum lunas</div>
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -193,32 +250,24 @@ export default function Payables() {
                   </div>
                 </div>
 
-                {/* Nota list */}
-                {list.length === 0 ? (
-                  <div style={{ padding: '16px', textAlign: 'center', color: '#c7c7cc', fontSize: 13 }}>Belum ada nota</div>
-                ) : list.map((b, i) => {
-                  const st = billStatus(b)
-                  return (
-                    <div key={b.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px', borderBottom: i < list.length - 1 ? '0.5px solid #f6f6f6' : 'none' }}>
-                      <div style={{ width: 30, height: 30, borderRadius: 8, background: st.overdue ? '#fff0f0' : '#f2f2f7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        {st.overdue ? <AlertTriangle size={14} color="#ff3b30" /> : <FileText size={14} color="#8e8e93" />}
+                {/* Nota belum lunas */}
+                {unpaidList.length === 0 ? (
+                  <div style={{ padding: '16px', textAlign: 'center', color: '#8e8e93', fontSize: 13 }}>{paidList.length > 0 ? 'Semua nota sudah lunas 🎉' : 'Belum ada nota'}</div>
+                ) : unpaidList.map((b, i) => billRow(b, i, unpaidList, false))}
+
+                {/* Riwayat lunas (dipisah, bisa dibuka-tutup) */}
+                {paidList.length > 0 && (
+                  <>
+                    <div onClick={() => setShowPaid(s => ({ ...s, [sup.id]: !s[sup.id] }))} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', borderTop: '0.5px solid #f0f0f0', background: '#fafafa', cursor: 'pointer' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <ChevronRight size={14} color="#8e8e93" style={{ transform: showPaid[sup.id] ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s' }} />
+                        <span style={{ fontSize: 12.5, fontWeight: 600, color: '#6e6e73' }}>Riwayat Lunas ({paidList.length})</span>
                       </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 14, fontWeight: 600, color: '#1c1c1e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {b.nota_number ? `Nota ${b.nota_number}` : 'Nota —'}{b.note ? ` · ${b.note}` : ''}
-                        </div>
-                        <div style={{ marginTop: 3 }}>
-                          <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 6, background: st.bg, color: st.col }}>{st.label}</span>
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                        <span style={{ fontSize: 14, fontWeight: 700, color: b.paid_at ? '#8e8e93' : '#1c1c1e', textDecoration: b.paid_at ? 'line-through' : 'none' }}>{fmtRp(b.amount)}</span>
-                        <button onClick={() => togglePaid(b)} title={b.paid_at ? 'Batalkan lunas' : 'Tandai lunas'} style={{ width: 26, height: 26, borderRadius: 7, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: b.paid_at ? '#34c759' : '#eef7ff', color: b.paid_at ? '#fff' : '#007aff' }}><Check size={14} /></button>
-                        <button onClick={() => setConfirmDel({ type: 'bill', id: b.id, name: b.nota_number ? `Nota ${b.nota_number}` : 'nota ini' })} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#e5a0a0', padding: 2, display: 'flex' }}><Trash2 size={14} /></button>
-                      </div>
+                      <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1b7a5a' }}>{fmtRp(paidTotal)}</span>
                     </div>
-                  )
-                })}
+                    {showPaid[sup.id] && paidList.map((b, i) => billRow(b, i, paidList, true))}
+                  </>
+                )}
 
                 {/* Tambah nota */}
                 <div onClick={() => { setBillForm({ notaNumber: '', amount: '', billDate: todayStr(), dueDate: '', note: '' }); setBillModal(sup) }} style={{ padding: '11px 16px', borderTop: '0.5px solid #f0f0f0', background: '#fafafa', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}>
